@@ -220,29 +220,35 @@ export function parseDigest(c: unknown, maxBytes = 65_536): Digest | null {
 
 // ------------------------------------------------------------------ merge
 
-/** better = reaches more hands, then a later cursor; null bases lose to real ones on a tie */
-function reach(t: Table): [number, number, string] {
-  return [t.hands, t.cursor?.ts ?? -1, t.cursor?.id ?? ""];
+/**
+ * Base ranking: first the hands this client folded and audited itself from events, then the total
+ * hand count, then the later cursor; a real base beats "no base" on a full tie.
+ * Limit (v0.1, see SECURITY.md): a digest is a copy made by a peer. The widget API gives no event
+ * signatures, so a hostile peer could fabricate a digest; preferring verified hands over a claimed
+ * count makes a bare fake snapshot lose against any digest that carries real hands.
+ */
+function reach(t: Table, base: Table | null): [number, number, number, string] {
+  return [t.hands - (base?.hands ?? 0), t.hands, t.cursor?.ts ?? -1, t.cursor?.id ?? ""];
 }
+
+const cmp = (a: readonly (number | string)[], b: readonly (number | string)[]) => {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! > b[i]! ? 1 : -1;
+  return 0;
+};
 
 export function pickBase(cands: readonly (Table | null)[], events: readonly RoomEvent[], opts: FoldOptions): Table | null {
   let best: Table | null = null;
-  let bestR: [number, number, string] | null = null;
-  let bestIsNull = true;
+  let bestR: [number, number, number, string] | null = null;
   const seen = new Set<string>();
   for (const b of cands) {
     const key = b ? JSON.stringify(b) : "null";
     if (seen.has(key)) continue;
     seen.add(key);
-    const r = reach(foldTable(events, opts, b ?? undefined));
-    const better =
-      !bestR ||
-      r[0] > bestR[0] ||
-      (r[0] === bestR[0] && (r[1] > bestR[1] || (r[1] === bestR[1] && (r[2] > bestR[2] || (r[2] === bestR[2] && bestIsNull && b !== null)))));
-    if (better) {
+    const r = reach(foldTable(events, opts, b ?? undefined), b);
+    const c = bestR ? cmp(r, bestR) : 1;
+    if (c > 0 || (c === 0 && best === null && b !== null)) {
       best = b;
       bestR = r;
-      bestIsNull = b === null;
     }
   }
   return best;

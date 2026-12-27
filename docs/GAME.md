@@ -99,7 +99,7 @@ Hands take 1-4 minutes. The table can sit idle for days; whoever drops by taps "
 
 Nothing changes the odds. Progression is cosmetic plus practice stars.
 
-- **Frog level** (per room, own state): XP = 10 per hand played to the end + 5 per pot won + 20 per verified "honest" hand streak milestone (every 10). Level n needs `50·n·(n+1)/2` XP (L2 at 50, L5 at 750, L10 at 2750). Pinned by a unit test.
+- **Frog level** (per room, own state): XP = 10 per hand played to the end + 5 per pot won + 20 per verified "honest" hand streak milestone (every 10). Level n needs `50·n·(n+1)/2` XP, level 1 needs 0 (L2 at 150, L5 at 750, L10 at 2750; an earlier draft said "L2 at 50", which does not fit the formula). Pinned by a unit test.
 - **Unlocks** by level: L1 6 frog colours (each with a bold pattern for colour-blind players), L2 hats start (lily bud, acorn cap, tiny crown of reeds, beanie, flower, headphones, one every level up to L7), L8 lantern styles for your pad, L10 golden padlock, L12 firefly trail, then a pad decoration every 2 levels.
 - **Practice ponds** 1-8 (`level` for `io.marcade.progress`): Pond 1 = 1 easy bot ... Pond 8 = 5 sharp bots. A pond session is 15 hands or until one side is bust. Stars 0..3: 1 star for finishing with more than you started, 2 for doubling, 3 for busting every bot. The best stars per pond are kept; a pond unlocks with 1 star on the previous one. `io.marcade.progress {stars: best stars of the current pond (0..3), level: highest unlocked pond}`.
 
