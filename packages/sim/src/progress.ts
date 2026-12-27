@@ -97,7 +97,9 @@ export function parseFrog(c: unknown): Frog | null {
   if (!isObj(c) || c.v !== 1) return null;
   const l = c.look;
   if (!isObj(l) || !isInt(l.color, 0, COLORS - 1) || !isInt(l.hat, 0, 15) || !isInt(l.lantern, 0, 7)) return null;
-  for (const k of ["xp", "level", "hands", "honestStreak", "bestHonest", "pots", "biggestPot", "ts"]) if (!cnt(c[k])) return null;
+  for (const k of ["xp", "level", "hands", "honestStreak", "bestHonest", "pots", "biggestPot"]) if (!cnt(c[k])) return null;
+  // ts is a millisecond timestamp (about 1.7e12), not a counter
+  if (!isInt(c.ts, 0)) return null;
   if (!Array.isArray(c.medals) || c.medals.length > MAX_MEDALS || !c.medals.every((m) => isStr(m, 32) && /^[a-z_]+$/.test(m))) return null;
   const f: Frog = {
     v: 1,

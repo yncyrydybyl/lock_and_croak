@@ -108,6 +108,12 @@ describe("frog profile", () => {
     expect(parseFrog({ ...f, medals: new Array(17).fill("a") })).toBeNull();
     expect(parseFrog({ ...f, best: { rank: 1, cards: [1, 2] } })).toBeNull();
   });
+  test("parseFrog takes a real millisecond timestamp", () => {
+    const f = newFrog(1_766_880_000_000);
+    expect(parseFrog(JSON.parse(JSON.stringify(f)))).toEqual(f);
+    expect(parseFrog({ ...f, ts: -1 })).toBeNull();
+    expect(parseFrog({ ...f, ts: 1.5 })).toBeNull();
+  });
 });
 
 describe("practice ponds", () => {
