@@ -1,0 +1,380 @@
+/**
+ * The room: Matrix (widget API), local (BroadcastChannel + localStorage, for dev, tests and opening
+ * the URL outside a Matrix client) or memory (practice ponds: bots on this device, never sent).
+ *
+ * Room data model (GAME.md §6.3, all under io.lock_and_croak.*):
+ *   frog     state, state_key = own mxid (timeline fallback): profile (look, level, medals, ...)
+ *   seat, hand, key, shuffle, share, act, reveal, claim   timeline: the table's event chain
+ *   hello    timeline: "I just opened the game and miss data, please send a digest"
+ *   digest   timeline: what a client knows (table snapshot + the last hands' events + frogs +
+ *            Bluff Gallery), so late joiners, reloads and E2EE newcomers catch up (state.ts).
+ *
+ * Read only: m.room.member (names, joins), m.room.power_levels (state or timeline for the frog).
+ * Plus, only in Element Web/Desktop: io.element.widgets.layout (state, key "") to maximise.
+ * Capability list: net/capabilities.ts (one source, tested against CAPABILITIES.md).
+ */
+import { WidgetApi, WidgetApiToWidgetAction, type IWidgetApiRequest, type IRoomEvent } from "matrix-widget-api";
+import { clientIdOf, MEMBER, startCapabilities } from "./capabilities";
+
+export interface RoomEvent {
+  type: string;
+  sender: string;
+  content: Record<string, unknown>;
+  event_id: string;
+  /** origin_server_ts */
+  ts: number;
+  state_key?: string;
+}
+
+export interface Room {
+  readonly mode: "matrix" | "local" | "memory";
+  readonly me: string;
+  readonly widgetId: string;
+  readonly clientId: string;
+  /** Room id from the URL ("local" offline). Keys the per-room save and every proof. */
+  readonly roomId: string;
+  myName: string;
+  ready: Promise<boolean>;
+  readState(type: string, stateKey?: string): Promise<RoomEvent[]>;
+  readTimeline(type: string, limit: number): Promise<RoomEvent[]>;
+  sendState(type: string, key: string, content: object): Promise<void>;
+  send(type: string, content: object): Promise<{ event_id: string }>;
+  onEvent(cb: (e: RoomEvent) => void): void;
+  names: Map<string, string>;
+  onLanguage?: (cb: (lang?: string) => void) => void;
+  /** Matrix only: whether the client approved a capability */
+  has?: (cap: string) => boolean;
+  /** Matrix only: ask for more capabilities later (MSC2974) */
+  requestMore?: (caps: string[]) => Promise<boolean>;
+  /** Matrix only: a Marcade host action (io.marcade.medal / io.marcade.progress) */
+  marcade?: (action: string, data: object) => Promise<unknown>;
+  close?: () => void;
+}
+
+export const toEv = (e: IRoomEvent | Record<string, unknown>): RoomEvent | null => {
+  const o = e as Record<string, unknown>;
+  if (typeof o.type !== "string" || typeof o.sender !== "string") return null;
+  const c = o.content;
+  return {
+    type: o.type,
+    sender: o.sender,
+    content: (c && typeof c === "object" && !Array.isArray(c) ? c : {}) as Record<string, unknown>,
+    event_id: String(o.event_id ?? ""),
+    ts: Number(o.origin_server_ts ?? o.ts ?? 0),
+    state_key: typeof o.state_key === "string" ? o.state_key : undefined,
+  };
+};
+
+// ---------------------------------------------------------------- sending with 429 backoff
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** milliseconds to wait when `e` is a rate limit (HTTP 429 / M_LIMIT_EXCEEDED), null otherwise */
+export function rateLimitDelay(e: unknown, attempt: number): number | null {
+  let s = "";
+  try { s = `${String(e)} ${JSON.stringify(e)}`; } catch { s = String(e); }
+  if (!/429|M_LIMIT_EXCEEDED|rate.?limit/i.test(s)) return null;
+  const m = /retry_after_ms"?\s*:\s*(\d+)/.exec(s);
+  const base = m ? Number(m[1]) : 1000 * 2 ** attempt;
+  return Math.min(30_000, Math.max(250, base));
+}
+
+/**
+ * Sends one event after the other (the chain is order sensitive) and backs off on rate limits:
+ * the server's retry_after_ms when given, else 1 s, 2 s, 4 s ... (at most 6 tries).
+ */
+export class SendQueue {
+  private tail: Promise<unknown> = Promise.resolve();
+  constructor(private wait: (ms: number) => Promise<unknown> = sleep, private tries = 6) {}
+  run<T>(f: () => Promise<T>): Promise<T> {
+    const go = async (): Promise<T> => {
+      for (let i = 0; ; i++) {
+        try { return await f(); } catch (e) {
+          const d = rateLimitDelay(e, i);
+          if (d === null || i >= this.tries - 1) throw e;
+          await this.wait(d);
+        }
+      }
+    };
+    const p = this.tail.then(go, go);
+    this.tail = p.catch(() => undefined);
+    return p;
+  }
+}
+
+// ---------------------------------------------------------------- Matrix
+
+/** the part of WidgetApi MatrixRoom uses (a fake in tests) */
+export type WidgetApiLike = Pick<WidgetApi,
+  "requestCapability" | "requestCapabilities" | "updateRequestedCapabilities" | "hasCapability" | "on" | "once" | "start"
+  | "sendContentLoaded" | "readStateEvents" | "readRoomEvents" | "sendStateEvent" | "sendRoomEvent"> & {
+  transport: { send(action: string, data: Record<string, unknown>): Promise<unknown>; reply(req: IWidgetApiRequest, data: Record<string, unknown>): void; timeoutSeconds: number };
+};
+
+export class MatrixRoom implements Room {
+  readonly mode = "matrix" as const;
+  readonly me: string;
+  readonly widgetId: string;
+  readonly clientId: string;
+  readonly roomId: string;
+  readonly requested: string[];
+  myName: string;
+  ready: Promise<boolean>;
+  names = new Map<string, string>();
+  private subs: ((e: RoomEvent) => void)[] = [];
+  /** events that arrive before anybody listens (Element's one update_state push) */
+  private buf: RoomEvent[] | null = [];
+  private langSubs: ((l?: string) => void)[] = [];
+  private q = new SendQueue();
+
+  /** Must run synchronously at module load: Element sends its capabilities request once, on iframe load. */
+  constructor(private api: WidgetApiLike, q: URLSearchParams) {
+    this.me = q.get("userId") ?? "";
+    this.myName = q.get("displayName") ?? this.me;
+    this.widgetId = q.get("widgetId") ?? q.get("matrix_widget_id") ?? "";
+    this.clientId = clientIdOf(q);
+    this.roomId = q.get("roomId") ?? q.get("matrix_room_id") ?? "";
+    this.requested = startCapabilities(this.clientId);
+    for (const c of this.requested) api.requestCapability(c);
+    const ack = (ev: CustomEvent<IWidgetApiRequest>) => { ev.preventDefault(); api.transport.reply(ev.detail, {}); };
+    api.on(`action:${WidgetApiToWidgetAction.SendEvent}`, (ev: CustomEvent<IWidgetApiRequest>) => {
+      ack(ev);
+      const e = toEv(ev.detail.data as unknown as Record<string, unknown>);
+      if (e) this.emit(e);
+    });
+    api.on(`action:${WidgetApiToWidgetAction.UpdateState}`, (ev: CustomEvent<IWidgetApiRequest>) => {
+      ack(ev);
+      const st = (ev.detail.data as { state?: unknown[] }).state ?? [];
+      for (const raw of st) { const e = toEv(raw as Record<string, unknown>); if (e) this.emit(e); }
+    });
+    api.on(`action:${WidgetApiToWidgetAction.ThemeChange}`, ack);
+    api.on(`action:${WidgetApiToWidgetAction.WidgetConfig}`, ack);
+    api.on(`action:${WidgetApiToWidgetAction.LanguageChange}`, (ev: CustomEvent<IWidgetApiRequest>) => {
+      ack(ev);
+      const l = (ev.detail.data as { lang?: string }).lang;
+      this.langSubs.forEach((f) => f(l));
+    });
+    api.transport.timeoutSeconds = 30;
+    api.start();
+    api.sendContentLoaded().catch(() => undefined);
+    this.ready = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 60_000);
+      api.once("ready", () => { clearTimeout(timer); resolve(true); });
+    });
+    void this.ready.then((ok) => ok && this.loadNames());
+  }
+
+  marcade(action: string, data: object): Promise<unknown> {
+    return this.api.transport.send(action, data as Record<string, unknown>);
+  }
+
+  private emit(e: RoomEvent) {
+    if (e.type === MEMBER && e.state_key) {
+      const n = e.content.displayname;
+      if (typeof n === "string" && n) {
+        this.names.set(e.state_key, n);
+        if (e.state_key === this.me) this.myName = n;
+      }
+    }
+    if (this.buf) { if (this.buf.length < 3000) this.buf.push(e); return; }
+    this.subs.forEach((f) => f(e));
+  }
+
+  private async loadNames() {
+    try {
+      for (const e of await this.readState(MEMBER)) {
+        const n = e.content.displayname;
+        if (e.state_key && typeof n === "string") this.names.set(e.state_key, n);
+        if (e.state_key === this.me && typeof n === "string" && n) this.myName = n;
+      }
+    } catch { /* names are cosmetic */ }
+  }
+
+  onLanguage(cb: (l?: string) => void) { this.langSubs.push(cb); }
+
+  async readState(type: string, stateKey?: string) {
+    const r = await this.api.readStateEvents(type, 200, stateKey);
+    return r.map(toEv).filter((e): e is RoomEvent => !!e);
+  }
+  async readTimeline(type: string, limit: number) {
+    const r = await this.api.readRoomEvents(type, limit);
+    return r.map(toEv).filter((e): e is RoomEvent => !!e && e.state_key === undefined);
+  }
+  async sendState(type: string, key: string, content: object) {
+    await this.q.run(() => this.api.sendStateEvent(type, key, content));
+  }
+  async send(type: string, content: object) {
+    const r = await this.q.run(() => this.api.sendRoomEvent(type, content));
+    return { event_id: r.event_id ?? "" };
+  }
+  onEvent(cb: (e: RoomEvent) => void) {
+    this.subs.push(cb);
+    const b = this.buf;
+    if (b) { this.buf = null; for (const e of b) this.subs.forEach((f) => f(e)); }
+  }
+  has(cap: string) { return this.api.hasCapability(cap); }
+  async requestMore(caps: string[]) {
+    try {
+      this.api.requestCapabilities(caps);
+      await this.api.updateRequestedCapabilities();
+    } catch { return false; }
+    for (let i = 0; i < 240; i++) {
+      if (caps.every((c) => this.api.hasCapability(c))) return true;
+      await sleep(500);
+    }
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- local (multi-tab)
+
+export const LOCAL_LOG = "lockcroak.local.log";
+export const LOCAL_CHANNEL = "lockcroak";
+export const LOCAL_LOG_MAX = 1500;
+
+type Named = RoomEvent & { sender_name?: string };
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+export interface LocalOptions {
+  storage?: StorageLike;
+  channel?: string;
+  /** server clock for origin_server_ts (dev `&clock=+90s` shifts it) */
+  now?: () => number;
+}
+
+/**
+ * Local multi-tab room: `?mode=local&name=A` / `&name=B` / `&name=C`. A shared localStorage log
+ * (last 1500 events) plus a BroadcastChannel. Every tab stamps its own events like a homeserver
+ * would; ids are unique, so (ts, id) gives every tab the same order.
+ */
+export class LocalRoom implements Room {
+  readonly mode = "local" as const;
+  readonly me: string;
+  readonly widgetId = "";
+  readonly roomId = "local";
+  readonly clientId: string;
+  myName: string;
+  ready = Promise.resolve(true);
+  names = new Map<string, string>();
+  private ch: BroadcastChannel | null = null;
+  private subs: ((e: RoomEvent) => void)[] = [];
+  private store: StorageLike;
+  private now: () => number;
+  private lastTs = 0;
+
+  constructor(q: URLSearchParams, o: LocalOptions = {}) {
+    this.store = o.storage ?? localStorage;
+    this.now = o.now ?? Date.now;
+    this.clientId = clientIdOf(q);
+    let name = q.get("name");
+    if (!name) {
+      name = this.store.getItem("lockcroak.local.name");
+      if (!name) {
+        name = `Frog ${Math.floor(Math.random() * 900 + 100)}`;
+        this.store.setItem("lockcroak.local.name", name);
+      }
+    }
+    this.myName = name.slice(0, 24);
+    this.me = `@${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "frog"}:local`;
+    this.names.set(this.me, this.myName);
+    for (const e of this.log() as Named[]) if (e.sender_name) this.names.set(e.sender, e.sender_name);
+    try {
+      this.ch = new BroadcastChannel(o.channel ?? LOCAL_CHANNEL);
+      this.ch.onmessage = (m: MessageEvent) => {
+        const e = m.data as Named;
+        if (!e || typeof e.type !== "string") return;
+        if (e.sender_name) this.names.set(e.sender, e.sender_name);
+        this.subs.forEach((f) => f(e));
+      };
+    } catch { /* single tab */ }
+  }
+
+  log(): RoomEvent[] {
+    try { return JSON.parse(this.store.getItem(LOCAL_LOG) ?? "[]") as RoomEvent[]; } catch { return []; }
+  }
+  private stamp(): number {
+    // strictly rising per tab, so own events keep their send order
+    const t = Math.max(this.now(), this.lastTs + 1);
+    this.lastTs = t;
+    return t;
+  }
+  private append(e: Named) {
+    e.sender_name = this.myName;
+    const l = this.log();
+    l.push(e);
+    try { this.store.setItem(LOCAL_LOG, JSON.stringify(l.slice(-LOCAL_LOG_MAX))); } catch { /* full: the channel still delivers */ }
+    this.ch?.postMessage(e);
+    // own echo, like a Matrix client delivers the remote echo
+    queueMicrotask(() => this.subs.forEach((f) => f(e)));
+  }
+  async readState(type: string, stateKey?: string) {
+    const latest = new Map<string, RoomEvent>();
+    for (const e of this.log()) if (e.type === type && e.state_key !== undefined && (stateKey === undefined || e.state_key === stateKey)) latest.set(e.state_key, e);
+    return [...latest.values()];
+  }
+  async readTimeline(type: string, limit: number) {
+    return this.log().filter((e) => e.type === type && e.state_key === undefined).slice(-limit).reverse();
+  }
+  async sendState(type: string, key: string, content: object) {
+    this.append({ type, sender: this.me, content: { ...content } as Record<string, unknown>, event_id: newId(), ts: this.stamp(), state_key: key });
+  }
+  async send(type: string, content: object) {
+    const e = { type, sender: this.me, content: JSON.parse(JSON.stringify(content)) as Record<string, unknown>, event_id: newId(), ts: this.stamp() };
+    this.append(e);
+    return { event_id: e.event_id };
+  }
+  onEvent(cb: (e: RoomEvent) => void) { this.subs.push(cb); }
+  close() { this.ch?.close(); this.ch = null; }
+}
+
+// ---------------------------------------------------------------- memory (practice)
+
+/**
+ * A room that lives in memory only: the practice pond. Bots post as themselves through `post`.
+ * Its clock is a counter, so practice hands never wait on real time.
+ */
+export class MemoryRoom implements Room {
+  readonly mode = "memory" as const;
+  readonly widgetId = "";
+  readonly clientId = "";
+  readonly roomId: string;
+  ready = Promise.resolve(true);
+  names = new Map<string, string>();
+  events: RoomEvent[] = [];
+  private subs: ((e: RoomEvent) => void)[] = [];
+  private n = 0;
+  ts = 1_700_000_000_000;
+
+  constructor(readonly me: string, public myName: string, roomId = "practice") {
+    this.roomId = roomId;
+    this.names.set(me, myName);
+  }
+  post(sender: string, type: string, content: object, stateKey?: string): RoomEvent {
+    this.ts += 1000;
+    const e: RoomEvent = { type, sender, content: JSON.parse(JSON.stringify(content)) as Record<string, unknown>, event_id: `$p${String(++this.n).padStart(6, "0")}`, ts: this.ts };
+    if (stateKey !== undefined) e.state_key = stateKey;
+    this.events.push(e);
+    queueMicrotask(() => this.subs.forEach((f) => f(e)));
+    return e;
+  }
+  async readState(type: string) { return this.events.filter((e) => e.type === type && e.state_key !== undefined); }
+  async readTimeline(type: string, limit: number) { return this.events.filter((e) => e.type === type && e.state_key === undefined).slice(-limit).reverse(); }
+  async sendState(type: string, key: string, content: object) { this.post(this.me, type, content, key); }
+  async send(type: string, content: object) { return { event_id: this.post(this.me, type, content).event_id }; }
+  onEvent(cb: (e: RoomEvent) => void) { this.subs.push(cb); }
+}
+
+let seq = 0;
+const newId = () => `$local-${Date.now().toString(36)}-${(seq++).toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+// ---------------------------------------------------------------- boot
+
+export function connectRoom(q: URLSearchParams, now?: () => number): Room {
+  const widgetId = q.get("widgetId") ?? q.get("matrix_widget_id");
+  if (q.get("mode") !== "local" && widgetId && window.parent !== window) {
+    let origin: string | null = null;
+    try { const p = q.get("parentUrl"); if (p) { const o = new URL(p).origin; origin = o !== "null" ? o : null; } } catch { /* keep null */ }
+    return new MatrixRoom(new WidgetApi(widgetId, origin) as unknown as WidgetApiLike, q);
+  }
+  return new LocalRoom(q, now ? { now } : {});
+}
