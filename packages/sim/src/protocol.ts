@@ -14,6 +14,8 @@ export interface HandCtx {
   hand: string;
   /** deal order */
   seats: readonly string[];
+  /** every frog's public key in deal order, once all keys are in (the shuffle re-encrypts under their sum) */
+  pks?: readonly string[];
 }
 
 export interface Fault {

@@ -180,7 +180,10 @@ export function sharePositions(h: Pick<HandRun, "seats">, street: ShareStreet, m
 }
 
 export const finalDeck = (h: HandRun): Ct[] | null => h.shuffles[h.seats.length - 1]?.deck ?? null;
-export const handCtx = (room: string, h: Pick<HandRun, "id" | "seats">): HandCtx => ({ room, hand: h.id, seats: h.seats });
+export const handCtx = (room: string, h: Pick<HandRun, "id" | "seats"> & Partial<Pick<HandRun, "keys">>): HandCtx => {
+  const keys = h.keys;
+  return keys && h.seats.every((m) => keys[m]) ? { room, hand: h.id, seats: h.seats, pks: h.seats.map((m) => keys[m]!.pk) } : { room, hand: h.id, seats: h.seats };
+};
 
 // ------------------------------------------------------------------ eligibility and the next hand
 

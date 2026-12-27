@@ -4,7 +4,7 @@
  * echo), and can hide history from a client (Element serves ~20 events; E2EE newcomers see none).
  */
 import { type Action, type Legal, duty, stateHash } from "@lockcroak/sim";
-import { glassJar } from "../src/jar";
+import { glassJar, type Jar } from "../src/jar";
 import type { Room, RoomEvent } from "../src/net/room";
 import { Proto } from "../src/proto";
 import { Store, type Timers } from "../src/state";
@@ -106,12 +106,12 @@ export interface Client { name: string; room: HubRoom; store: Store; proto: Prot
 
 export const mx = (n: string) => `@${n.toLowerCase()}:example.org`;
 
-export async function client(hub: Hub, name: string, o: { ls?: MemStorage; historyFrom?: number; claims?: boolean } = {}): Promise<Client> {
+export async function client(hub: Hub, name: string, o: { ls?: MemStorage; historyFrom?: number; claims?: boolean; jar?: Jar } = {}): Promise<Client> {
   const room = new HubRoom(hub, mx(name), name);
   if (o.historyFrom !== undefined) room.historyFrom = o.historyFrom;
   const timers = new ManualTimers(hub.clock);
   const ls = o.ls ?? new MemStorage();
-  const jar = glassJar();
+  const jar = o.jar ?? glassJar();
   let r = name.length * 0.137;
   const rand = () => { r = (r * 9301 + 49297) % 233280 / 233280; return r; };
   const store = new Store(room, { jar, now: () => hub.clock.now, rand, storage: ls, timers });

@@ -10,7 +10,7 @@ import "./ui/styles.css";
 import type { Evil } from "@lockcroak/sim";
 import { makeClock } from "./clock";
 import { initLang, onClientLanguage, t } from "./i18n";
-import { glassJar } from "./jar";
+import { cardsJar } from "./jar";
 import { connectRoom } from "./net/room";
 import { Proto } from "./proto";
 import { Store } from "./state";
@@ -31,7 +31,7 @@ function evilFlag(): Evil {
 
 async function boot() {
   await Promise.race([document.fonts.load("32px Fredoka"), new Promise((r) => setTimeout(r, 1500))]).catch(() => undefined);
-  const jar = glassJar();
+  const jar = cardsJar();
   const store = new Store(room, { jar, now });
   const proto = new Proto(store, jar, { evil: evilFlag() });
   await store.load();

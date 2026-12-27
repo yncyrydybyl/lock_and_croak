@@ -1,16 +1,31 @@
 # Security: what Lock & Croak guarantees and what it does not
 
-## Current state (v0.1 in progress)
+## How the cards are hidden (`packages/cards`)
 
-**The cards are not hidden yet.** `packages/cards` (ristretto255, Schnorr proofs, Chaum-Pedersen
-decryption shares, HKDF shuffle with commit-and-reveal audit) is not written. Until it is, every table
-(room and practice) uses the *glass jar* from `packages/sim/src/glass.ts`: the same event shapes, the
-same fold, timeouts, audit flow and penalties, but every card id sits in plain sight in each
-ciphertext and its "proofs" are hashes anyone can forge. The widget shows a "test jar" note on the
-home screen, on the table and in the audit sheet (`apps/widget/src/jar.ts`, `jar.real === false`).
-Swapping in the real protocol is that one file.
+Room tables use the real jar (`apps/widget/src/jar.ts` -> `cardsJar()`), built on ristretto255 via
+`@noble/curves`:
 
-## Design goals (GAME.md §6.2, §10), once packages/cards is in
+- Each frog makes a fresh key for every hand from 32 random bytes (`crypto.getRandomValues`) and posts
+  `pk` with a Schnorr proof bound to (room, hand, frog, pk). Nobody can post a key it does not own,
+  so no frog can steer the joint key `PK = Σ pk`.
+- The deck starts as the 52 public card points. Each frog in turn shuffles it with a secret seed
+  (HKDF-SHA-256 -> permutation and re-mask scalars) and re-encrypts every card under `PK`, and posts a
+  SHA-256 commitment to its seed. After the shake nobody, not even the frog that shook, knows which
+  card is where.
+- A card opens only when every frog in the hand has added its decryption share `d = sk·C1`. Each
+  share carries a Chaum-Pedersen proof bound to (room, hand, frog, position, pk, C1, d); a forged or
+  replayed share is refused by every client at once. Your own share for your hole cards never leaves
+  your device before the showdown.
+- After the hand every frog reveals its key and seed, and every client re-runs `verifyHand`: proofs,
+  keys against public keys, seeds against commitments, an exact recompute of every shuffle, every
+  share against `sk·C1`, and 52 distinct valid cards. The first fault names the frog and the step.
+- Every point is checked as a canonical ristretto encoding (no identity where it is not allowed);
+  every scalar must be canonical and below the group order.
+
+Practice ponds use the transparent *glass jar* from `packages/sim/src/glass.ts` (same event shapes and
+rules, nothing hidden): the bots' keys live on your device anyway, and it keeps them quick.
+
+## Guarantees
 
 - No frog alone, nor any group short of all frogs, can see a card that is not meant for it.
 - A frog that swaps or forges cards or shares is always caught at the audit; the hand is voided with

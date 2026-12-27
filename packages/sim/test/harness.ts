@@ -3,6 +3,7 @@ import {
   type Action,
   type Evil,
   type FoldOptions,
+  type FrogClient,
   type Legal,
   type RoomEvent,
   type Table,
@@ -29,12 +30,15 @@ export class FakeRoom {
   events: RoomEvent[] = [];
   ts = 1_700_000_000_000;
   private n = 0;
-  frogs = new Map<string, GlassFrog>();
-  constructor(readonly o: FoldOptions = opts) {}
+  frogs = new Map<string, FrogClient>();
+  constructor(
+    readonly o: FoldOptions = opts,
+    readonly make: (mxid: string, secret: string, evil: Evil) => FrogClient = (m, s, e) => new GlassFrog(m, s, e),
+  ) {}
 
   frog(name: string, evil: Evil = "none"): string {
     const m = mx(name);
-    this.frogs.set(m, new GlassFrog(m, "secret-" + name, evil));
+    this.frogs.set(m, this.make(m, "secret-" + name, evil));
     return m;
   }
   post(sender: string, type: string, content: unknown, dt = 1000): string {

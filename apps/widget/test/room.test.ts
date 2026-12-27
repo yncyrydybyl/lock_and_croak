@@ -5,7 +5,7 @@ import { startCapabilities, powerSendCap, TIMELINE_TYPES } from "../src/net/capa
 import { LocalRoom, MatrixRoom, MemoryRoom, SendQueue, rateLimitDelay, type WidgetApiLike, LOCAL_LOG_MAX, LOCAL_LOG } from "../src/net/room";
 import { reportMedal, reportProgress, _resetMedals } from "../src/net/marcade";
 import { parseClockShift } from "../src/clock";
-import { glassJar } from "../src/jar";
+import { cardsJar, glassJar } from "../src/jar";
 import { PracticeGame } from "../src/practice";
 import { Proto } from "../src/proto";
 import { Store } from "../src/state";
@@ -247,6 +247,30 @@ describe("room play", () => {
       expect(v.cards!.slice(2 * s, 2 * s + 2)).toEqual(holes[cs.indexOf(c)]);
     }
   });
+
+  it("on the real jar (packages/cards) three frogs play to a green audit; each sees only its own hole cards", async () => {
+    const hub = new Hub();
+    const cs: Client[] = [];
+    for (const n of ["A", "B", "C"]) cs.push(await client(hub, n, { jar: cardsJar() }));
+    for (let i = 0; i < cs.length; i++) await cs[i]!.proto.seat("sit", i * 2);
+    await settle(hub, cs);
+    expect(await cs[0]!.proto.startHand()).toBe(true);
+    for (let i = 0; i < 30 && cs[0]!.store.table.hand?.phase !== "bet"; i++) await settle(hub, cs);
+    const holes = cs.map((c) => c.proto.hole());
+    for (const h of holes) expect(h).toHaveLength(2);
+    // nothing posted so far opens anybody's hole cards: the fold has no card for those positions
+    const h = cs[0]!.store.table.hand!;
+    expect(h.board).toEqual([]);
+    await playHand(hub, cs);
+    const v = cs[0]!.store.lastVerdict()!;
+    expect(v.kind).toBe("ok");
+    expect(new Set(cs.map(tableHash)).size).toBe(1);
+    for (const c of cs) {
+      const s = v.seats.indexOf(c.room.me);
+      expect(v.cards!.slice(2 * s, 2 * s + 2)).toEqual(holes[cs.indexOf(c)]);
+    }
+    for (const c of cs) { c.proto.stop(); c.store.dispose(); }
+  }, 60_000);
 
   it("races: two frogs tap the same pad and two frogs start a hand; the first by (ts, id) wins everywhere", async () => {
     const hub = new Hub();

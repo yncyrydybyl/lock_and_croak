@@ -11,7 +11,7 @@ import {
 } from "@lockcroak/sim";
 import { audio } from "../audio/engine";
 import { getLang, handName, onLang, setLang, t, tk, type Key } from "../i18n";
-import type { Jar } from "../jar";
+import { glassJar, type Jar } from "../jar";
 import { POWER, FROG, powerSendCap } from "../net/capabilities";
 import { reportMedal, reportProgress } from "../net/marcade";
 import { canSendState, openStateFor, userLevel, stateLevel } from "../net/power";
@@ -51,6 +51,8 @@ export class App {
   private shownVerdict = "";
   private level: number;
   private ro: ResizeObserver;
+  /** practice ponds use the glass jar: bot keys live on this device anyway, and it keeps the bots quick */
+  private practiceJar = glassJar();
 
   constructor(private d: AppDeps) {
     this.ui = document.getElementById("ui")!;
@@ -673,7 +675,7 @@ export class App {
   private async startPractice(n: number) {
     this.stopPractice();
     const g = new PracticeGame({
-      pond: n, seed: Math.floor(Math.random() * 1e9), jar: this.d.jar, myName: this.d.store.name(this.d.store.me),
+      pond: n, seed: Math.floor(Math.random() * 1e9), jar: this.practiceJar, myName: this.d.store.name(this.d.store.me),
       pace: isReduced() ? { step: 60, act: 300, next: 800 } : { step: 300, act: 800, next: 1800 },
       onEnd: (r) => this.pondEnd(r),
     });
