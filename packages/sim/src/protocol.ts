@@ -6,6 +6,7 @@
  */
 import type { Card } from "./cards";
 import type { ClaimStep, Ct, ShareItem, ShareStreet } from "./parse";
+import { sha256Hex } from "./hash";
 
 export interface HandCtx {
   room: string;
@@ -65,4 +66,27 @@ export interface FrogClient {
   reveal(ctx: HandCtx): { sk: string; seed: string };
   /** own hole card at position k, given every other frog's d for it */
   peek(ctx: HandCtx, deck: readonly Ct[], k: number, otherDs: readonly string[]): Card | null;
+}
+
+/**
+ * Cache the protocol's answers (the fold re-checks the same proofs on every refold). Keys are the
+ * full inputs; audits are keyed by the SHA-256 of the transcript.
+ */
+export function memoProtocol(p: Protocol, max = 50_000): Protocol {
+  const cache = new Map<string, unknown>();
+  const memo = <T>(key: string, f: () => T): T => {
+    if (cache.has(key)) return cache.get(key) as T;
+    const v = f();
+    if (cache.size >= max) cache.delete(cache.keys().next().value as string);
+    cache.set(key, v);
+    return v;
+  };
+  return {
+    initialDeck: () => p.initialDeck(),
+    checkKey: (ctx, m, pk, proof) => memo(`k|${ctx.room}|${ctx.hand}|${m}|${pk}|${proof.R}|${proof.z}`, () => p.checkKey(ctx, m, pk, proof)),
+    checkDeck: (ctx, m, deck) => memo(`d|${ctx.hand}|${m}|${sha256Hex(JSON.stringify(deck))}`, () => p.checkDeck(ctx, m, deck)),
+    checkShare: (ctx, m, pk, ct, s) => memo(`s|${ctx.room}|${ctx.hand}|${m}|${pk}|${ct[0]}|${ct[1]}|${s.k}|${s.d}|${s.c}|${s.z}`, () => p.checkShare(ctx, m, pk, ct, s)),
+    open: (ctx, ct, ds) => p.open(ctx, ct, ds),
+    audit: (t) => memo(`a|${sha256Hex(JSON.stringify(t))}`, () => p.audit(t)),
+  };
 }

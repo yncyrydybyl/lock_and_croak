@@ -43,8 +43,13 @@ export class FakeRoom {
     this.events.push({ type, sender, content, event_id: id, ts: this.ts });
     return id;
   }
+  private cached: { n: number; t: Table } | null = null;
+  /** incremental: events are appended in chain order, so the new ones continue the last fold */
   table(): Table {
-    return foldTable(this.events, this.o);
+    if (this.cached && this.cached.n === this.events.length) return this.cached.t;
+    const t = this.cached ? foldTable(this.events.slice(this.cached.n), this.o, this.cached.t) : foldTable(this.events, this.o);
+    this.cached = { n: this.events.length, t };
+    return t;
   }
   sit(m: string, pad: number) {
     const e = seatEvent("sit", pad);
