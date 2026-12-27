@@ -174,7 +174,7 @@ export interface Practice {
 export const newPractice = (): Practice => ({ v: 1, stars: new Array(PONDS).fill(0), ts: 0 });
 
 export function parsePractice(c: unknown): Practice | null {
-  if (!isObj(c) || c.v !== 1 || !Array.isArray(c.stars) || c.stars.length !== PONDS || !c.stars.every((s) => isInt(s, 0, 3)) || !cnt(c.ts)) return null;
+  if (!isObj(c) || c.v !== 1 || !Array.isArray(c.stars) || c.stars.length !== PONDS || !c.stars.every((s) => isInt(s, 0, 3)) || !isInt(c.ts, 0)) return null;
   return { v: 1, stars: (c.stars as number[]).slice(), ts: c.ts as number };
 }
 

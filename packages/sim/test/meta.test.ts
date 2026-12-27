@@ -145,6 +145,12 @@ describe("practice ponds", () => {
     expect(parsePractice(JSON.parse(JSON.stringify(p)))).toEqual(p);
     expect(parsePractice({ ...p, stars: [4, 0, 0, 0, 0, 0, 0, 0] })).toBeNull();
   });
+  test("a practice record saved with a real millisecond ts survives a reload", () => {
+    const p = recordPond(newPractice(1_800_000_000_000), 1, 3, 1_800_000_000_123);
+    expect(parsePractice(JSON.parse(JSON.stringify(p)))).toEqual(p);
+    expect(parsePractice({ ...p, ts: Date.now() })?.stars[0]).toBe(3);
+    expect(parsePractice({ ...p, ts: -1 })).toBeNull();
+  });
   test("a session ends after 15 hands or when one side is bust", () => {
     expect(pondOver(14, 500, [100])).toBe(false);
     expect(pondOver(15, 500, [100])).toBe(true);
