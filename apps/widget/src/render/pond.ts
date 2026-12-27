@@ -342,7 +342,7 @@ export class PondView {
       const k = flips.indexOf(card);
       if (k >= 0) {
         c.scale.x = 0.01;
-        this.tween(220, (e) => { c.scale.x = Math.max(0.01, e); }, easeOut, k * 140, () => undefined);
+        this.tween(220, (e) => { if (!c.destroyed) c.scale.x = Math.max(0.01, e); }, easeOut, k * 140);
         setTimeout(() => audio.play("flip", { rate: 0.95 + Math.random() * 0.1 }), reduced ? 0 : k * 140);
       }
     });
@@ -371,7 +371,7 @@ export class PondView {
       this.holeBox.addChild(c);
       if (had) {
         c.scale.set(0.01, 1);
-        this.tween(260, (e) => c.scale.set(Math.max(0.01, e), 1), easeOut, i * 160);
+        this.tween(260, (e) => { if (!c.destroyed) c.scale.set(Math.max(0.01, e), 1); }, easeOut, i * 160);
       }
     });
   }
@@ -587,6 +587,11 @@ export class PondView {
   // ------------------------------------------------------------ frame
 
   private frame() {
+    // an error here must never escape: Pixi's ticker would stop and the picture would freeze for good
+    try { this.frameInner(); } catch (e) { console.warn("pond frame", e); }
+  }
+
+  private frameInner() {
     const now = this.now();
     const dt = Math.min(0.05, this.app.ticker.deltaMS / 1000);
     // tweens
@@ -594,8 +599,11 @@ export class PondView {
     for (const t of this.tweens) {
       if (now < t.t0) { keep.push(t); continue; }
       const k = Math.min(1, (now - t.t0) / Math.max(1, t.dur));
-      t.step(t.ease(k));
-      if (k < 1) keep.push(t); else t.done?.();
+      // a tween whose display object was destroyed meanwhile (cards re-dealt in a fast all-in runout) is dropped
+      try {
+        t.step(t.ease(k));
+        if (k < 1) keep.push(t); else t.done?.();
+      } catch { /* target destroyed: drop the tween */ }
     }
     this.tweens = keep;
     // frogs: springs, hops, blinks, glances, throat sacs
