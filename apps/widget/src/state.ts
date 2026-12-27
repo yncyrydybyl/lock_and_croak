@@ -20,7 +20,7 @@ import {
   CHAIN_TYPES, EV, START_STACK, type Bluff, type FoldOptions, type Frog, type MedalId, type RoomCache, type Table, type Verdict,
   buildDigest, chainOrder, compact, creditBestHand, creditVerdict, detectBluff, emptyCache, evaluate, foldTable, medalsFromVerdict,
   mergeDigest, mergeGallery, newFrog, parseBluff, parseDigest, parseFrog, parseRoomEvent, parseTableSnapshot, responderDelay,
-  MAX_MEDALS, isMxid,
+  MAX_MEDALS, type RoomEvent as SimEvent,
 } from "@lockcroak/sim";
 import type { Jar } from "./jar";
 import { FROG, MEMBER, POWER } from "./net/capabilities";
@@ -57,6 +57,8 @@ export type StoreWhy = "load" | "table" | "frogs" | "verdict" | "medal" | "galle
 export interface MedalNews { id: MedalId; hand: string }
 
 const ord = (e: { ts: number; event_id: string }) => ({ ts: e.ts, id: e.event_id });
+/** not a type guard on purpose (a name may look like a user id) */
+const isMxid = (s: string) => /^@[^:\s]+:\S+$/.test(s);
 
 export class Store {
   readonly room: Room;
@@ -235,8 +237,8 @@ export class Store {
   }
 
   /** a chain event that names a `prev` this client never saw: the chain has a gap */
-  private orphan(e: RoomEvent): boolean {
-    const prev = e.content.prev;
+  private orphan(e: SimEvent): boolean {
+    const prev = (e.content as Record<string, unknown>).prev;
     if (e.type === EV.seat || e.type === EV.hand || typeof prev !== "string") return false;
     return !this.ids.has(prev);
   }
