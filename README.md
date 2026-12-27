@@ -23,9 +23,37 @@ packages/sim/     @lockcroak/sim: pure TS game logic (no DOM, no clock, no Math.
   src/gallery.ts      Bluff Gallery detection
   src/bots.ts         frog bots (seeded Monte Carlo equity, 5 tiers)
   src/practice.ts     bot moves for the practice ponds
-apps/widget/      @lockcroak/widget (Vite + PixiJS + matrix-widget-api); scaffold only so far
+apps/widget/      @lockcroak/widget (Vite + PixiJS v8 + matrix-widget-api)
+  CAPABILITIES.md     widget URL and every capability (kept in step by a test)
+  src/main.ts         entry: the room connects synchronously at module load
+  src/net/room.ts     Room: MatrixRoom (widget API, 429 backoff), LocalRoom (tabs), MemoryRoom (practice)
+  src/net/capabilities.ts  the one capability list
+  src/net/marcade.ts  io.marcade.medal / io.marcade.progress
+  src/state.ts        Store: chain fold, races by (ts, id), credit + medals, hello + digest, local cache
+  src/proto.ts        my client duties: key, shuffle, shares, reveal (automatic), claims, hand secrets
+  src/practice.ts     practice ponds on a MemoryRoom with bots
+  src/jar.ts          the crypto seam (glass jar until packages/cards exists)
+  src/render/         pond.ts (Pixi scene, springs, effects), art.ts (all drawing), scene.ts (diffs)
+  src/audio/engine.ts WebAudio clips rendered once with OfflineAudioContext
+  src/ui/             app.ts (screens, HUD, sheets), fullscreen.ts, svg.ts, styles.css
+  src/i18n.ts         EN/DE, typed (a missing German key fails tsc)
+  test/               room layer tests (hub.ts = an in-memory homeserver for several clients)
 tools/            exhaustive.ts (all 133,784,560 seven-card hands)
 ```
+
+## Play locally
+
+```
+npm run dev          # http://localhost:5176/?mode=local
+```
+
+Open two or three tabs with `?mode=local&name=A`, `&name=B`, `&name=C` (one browser profile: they
+share a BroadcastChannel and a localStorage log). Dev builds only: `&clock=+90s` shifts the clock to
+test timeouts and claims, `&dev=evil-shuffle` (or `evil-sk`, `evil-seed`, `evil-share`, `evil-key`)
+makes that tab cheat so you can watch the audit catch it.
+
+**Test jar:** packages/cards (the real cryptography) is not written yet, so every table uses the
+transparent glass protocol from packages/sim and the UI says so. See SECURITY.md.
 
 ## Commands
 

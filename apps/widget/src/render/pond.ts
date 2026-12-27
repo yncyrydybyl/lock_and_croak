@@ -164,7 +164,7 @@ export class PondView {
   private build() {
     // the board leaf
     this.leaf.ellipse(190, BOARD_Y + 4, 168, 62).fill({ color: PAL.ink, alpha: 0.25 });
-    this.leaf.moveTo(190, BOARD_Y).arc(190, BOARD_Y, 160, -Math.PI / 2 + 0.12, Math.PI * 1.5 - 0.12).closePath();
+    this.leaf.moveTo(190, BOARD_Y - 40).arc(190, BOARD_Y, 160, -Math.PI / 2 + 0.05, Math.PI * 1.5 - 0.05).closePath();
     this.leaf.fill(0x5aa65e).stroke({ width: 2.6, color: PAL.ink });
     this.leaf.scale.set(1, 0.36);
     this.leaf.position.set(0, BOARD_Y * 0.64);
@@ -234,7 +234,7 @@ export class PondView {
     root.cursor = "pointer";
     root.hitArea = new Circle(0, 0, PAD_R + 8);
     const v: PadView = {
-      slot, root, pad, frogBox, frog: null, frogKey: "", name, stack, bet, chip, cards, cardsKey: "", lock, bubble, bubbleUntil: 0,
+      slot, root, pad, frogBox, frog: null, frogKey: "init", name, stack, bet, chip, cards, cardsKey: "", lock, bubble, bubbleUntil: 0,
       q: 0, vq: 0, r: 0, vr: 0, hop: 0, blinkAt: this.now() + 1000 + Math.random() * 4000, blinkUntil: 0, lookX: 0, lookY: 0, sacUntil: 0, mxid: null,
     };
     root.on("pointertap", () => {
@@ -355,14 +355,16 @@ export class PondView {
   }
 
   private paintHole(s: Scene) {
-    const key = (s.hole ?? []).join(",") + "|" + s.four + "|" + s.mePad;
+    // my cards: private during the hand, from the audit after it
+    const cards = s.hole ?? s.seats.find((x) => x.me)?.shown ?? null;
+    const key = (cards ?? []).join(",") + "|" + s.four + "|" + s.mePad;
     if (key === this.holeKey) return;
     const had = this.holeKey.startsWith("|") || this.holeKey === "";
     this.holeKey = key;
     this.holeBox.removeChildren().forEach((c) => c.destroy({ children: true }));
-    if (!s.hole || s.mePad < 0) return;
+    if (!cards || s.mePad < 0) return;
     const [x, y] = SLOT[0]!;
-    s.hole.forEach((card, i) => {
+    cards.forEach((card, i) => {
       const c = makeCard(54, card, s.four);
       c.position.set(x + 70 + i * 34, y - 18 + i * 4);
       c.rotation = -0.12 + i * 0.22;

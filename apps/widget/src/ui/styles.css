@@ -89,12 +89,19 @@ button { font: inherit; color: inherit; }
 .grid2 .btn { font-size: 17px; }
 .note { margin: 0; padding: 8px 12px; border-radius: 12px; background: rgba(255, 250, 240, .12); color: var(--moon); font-size: 13px; display: flex; gap: 6px; align-items: flex-start; }
 .note.warn { background: rgba(255, 194, 71, .18); }
+.sheet .note { color: var(--ink); background: #fff1c7; }
+@media (max-width: 520px) {
+  .hud { flex-wrap: wrap; }
+  .hud .status { order: 10; flex-basis: 100%; text-align: center; min-height: 18px; }
+  .hud .grow-s { display: block; flex: 1; }
+}
 @keyframes hop { 0%, 60%, 100% { transform: translateY(0); } 70% { transform: translateY(-10px) scale(.96, 1.05); } 82% { transform: translateY(0) scale(1.06, .94); } }
 
 /* ---------- table */
-.tablebox { flex: 1; display: flex; flex-direction: column; min-height: 0; pointer-events: none; }
+.tablebox, #ui > .tablebox { flex: 1; display: flex; flex-direction: column; min-height: 0; pointer-events: none; }
 .tablebox > * { pointer-events: auto; }
 .hud { display: flex; align-items: center; gap: 6px; padding: calc(8px + var(--safe-t)) 10px 4px; }
+.grow-s { display: none; }
 .status { flex: 1; min-width: 0; color: var(--moon); font-weight: 800; font-size: 14px; text-shadow: 0 1.5px 0 var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toasts { position: absolute; left: 50%; top: calc(62px + var(--safe-t)); transform: translateX(-50%); width: min(92vw, 420px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 5; }
 .toast { background: var(--paper); border: var(--line) solid var(--ink); border-radius: 14px; box-shadow: var(--sh); padding: 8px 12px; font-weight: 800; font-size: 14px; animation: pop-in 320ms var(--spring); }

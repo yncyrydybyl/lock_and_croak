@@ -79,6 +79,8 @@ const en = {
   // results
   wins: "{who} wins {n}",
   winsWith: "{who} wins {n} with {hand}",
+  winsMe: "You win {n}!",
+  winsWithMe: "You win {n} with {hand}!",
   split: "Split pot",
   allGreen: "Every lock is green. Fair hand!",
   redLock: "{who}'s lock is red: {why}",
@@ -258,6 +260,8 @@ const de: Dict = {
 
   wins: "{who} gewinnt {n}",
   winsWith: "{who} gewinnt {n} mit {hand}",
+  winsMe: "Du gewinnst {n}!",
+  winsWithMe: "Du gewinnst {n} mit {hand}!",
   split: "Geteilter Topf",
   allGreen: "Alle Schlösser sind grün. Faire Runde!",
   redLock: "Das Schloss von {who} ist rot: {why}",
@@ -301,7 +305,7 @@ const de: Dict = {
   pondLocked: "Hol dir zuerst einen Stern auf Teich {n}",
   practiceLabel: "Übung: Bots auf deinem Gerät, nichts geht in den Raum",
   pondHands: "Runde {n} von {m}",
-  pondOver: "Teich geschafft!",
+  pondOver: "Der Teich ist vorbei!",
   pondStars0: "Diesmal kein Stern. Du hast {n} Glitzer.",
   pondStarsN: "Du hast {n} Glitzer.",
   starsHow: "1 Stern: mit mehr aufhören als am Anfang. 2 Sterne: verdoppeln. 3 Sterne: alle Bots pleite machen.",

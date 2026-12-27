@@ -46,6 +46,7 @@ export class App {
   private raf = 0;
   private raiseOpen = false;
   private raiseTo = 0;
+  private actHtml = "";
   private hurried = "";
   private shownVerdict = "";
   private level: number;
@@ -217,6 +218,7 @@ export class App {
       <header class="hud">
         <button class="icon-btn" data-act="back" aria-label="${t("back")}">‹</button>
         <div class="status" id="status" role="status" aria-live="polite"></div>
+        <span class="grow-s"></span>
         <div class="pill" id="glints" title="${t("glints")}">${pebbleSvg(18)}<b></b></div>
         <button class="icon-btn" data-act="menu" aria-label="${t("settings")}">⋯</button>
         ${this.iconBtns()}
@@ -224,6 +226,7 @@ export class App {
       <div class="toasts" id="toasts" aria-live="polite"></div>
       <footer class="act panel" id="act"></footer>
     </div>`;
+    this.actHtml = "";
     const box = this.ui.querySelector(".tablebox")!;
     box.addEventListener("click", (ev) => this.onTableClick(ev));
     box.addEventListener("input", (ev) => {
@@ -319,7 +322,11 @@ export class App {
           <button class="btn tiny" data-a="leave">${t("leave")}</button>
         </div>`;
     }
-    el.innerHTML = badge + body;
+    // rewrite only when the markup changed: a button must not be swapped under a finger, nor a slider mid-drag
+    const html = badge + body;
+    if (html !== this.actHtml || !el.firstChild) { el.innerHTML = html; this.actHtml = html; }
+    const r = document.getElementById("raise") as HTMLInputElement | null;
+    if (r && document.activeElement !== r) r.value = String(this.raiseTo);
     if (this.raiseOpen) this.paintRaise();
   }
 
@@ -344,7 +351,7 @@ export class App {
     if (v.kind === "void-timeout" || v.kind === "void-audit") {
       const f = v.faults[0];
       const why = tk(`why.${f?.reason ?? "other"}`, {}, "why.other");
-      return v.kind === "void-audit" && v.offenders[0] ? t("redLock", { who: nm(v.offenders[0]), why }) + " " + t("forfeit", { who: nm(v.offenders[0]), n: -(v.delta[v.offenders[0]] ?? 0) })
+      return v.kind === "void-audit" && v.offenders[0] ? t("redLock", { who: nm(v.offenders[0]), why }) + ". " + t("forfeit", { who: nm(v.offenders[0]), n: -(v.delta[v.offenders[0]] ?? 0) }) + "."
         : t("voided", { who: v.offenders.map(nm).join(", "), why });
     }
     const pots = v.payout?.pots ?? [];
@@ -355,10 +362,11 @@ export class App {
     const w = winners[0]!;
     if (v.endedBy === "showdown" && v.shown[w] && v.board.length === 5) {
       const hv = evaluate([...v.shown[w]!, ...v.board]);
-      const name = winners.length > 1 && main.winners.length > 1 ? t("split") + ": " + winners.map(nm).join(", ") : nm(w);
-      return t("winsWith", { who: name, n: total, hand: handName(hv.cat, hv.ranks) });
+      const hand = handName(hv.cat, hv.ranks);
+      if (winners.length > 1 && main.winners.length > 1) return t("winsWith", { who: t("split") + ": " + winners.map(nm).join(", "), n: total, hand });
+      return w === S.me ? t("winsWithMe", { n: total, hand }) : t("winsWith", { who: nm(w), n: total, hand });
     }
-    return t("wins", { who: nm(w), n: total });
+    return w === S.me ? t("winsMe", { n: total }) : t("wins", { who: nm(w), n: total });
   }
 
   private announce(s: Store) {
@@ -393,7 +401,7 @@ export class App {
           <button class="btn tiny" data-q="pot">${t("pot")}</button>
           <button class="btn tiny" data-q="all">${t("allin")}</button>
         </div>
-        ${lg.raise ? `<input type="range" id="raise" min="${lg.raise.min}" max="${lg.raise.max}" step="10" value="${this.raiseTo}" aria-label="${t("raise", { n: "" })}">` : ""}
+        ${lg.raise ? `<input type="range" id="raise" min="${lg.raise.min}" max="${lg.raise.max}" step="10" aria-label="${t("raise", { n: "" })}">` : ""}
         <button class="btn sun wide" data-a="go" id="raiseGo"></button>
       </div>` : ""}
       <p class="hint small">${pebbleSvg(14)} ${meSeat.stack}</p>`;
