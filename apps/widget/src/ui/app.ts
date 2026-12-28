@@ -24,6 +24,7 @@ import type { Store } from "../state";
 import { Fullscreen } from "./fullscreen";
 import { cardHtml, explainerSvg, frogSvg, lockSvg, pebbleSvg, starSvg } from "./svg";
 import { frogHex } from "../render/art";
+import { verdictLine, waitingLine } from "./words";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const ICON_EXPAND = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -326,10 +327,9 @@ export class App {
       if (this.practice) return t("pondHands", { n: Math.min(POND_HANDS, this.practice.hands() + 1), m: POND_HANDS });
       return "";
     }
-    const names = (ms: string[]) => ms.map((m) => (m === S.me ? t("you") : S.name(m))).join(", ");
     switch (h.phase) {
-      case "keys": return t("ph.keys", { who: names(missing(h)) });
-      case "shuffle": return t("ph.shuffle", { who: names(missing(h)) });
+      case "keys":
+      case "shuffle": return waitingLine(h.phase, missing(h), S.me, (m) => S.name(m));
       case "bet": { const a = h.bet.seats[h.bet.actor]?.id; return a === S.me ? t("yourTurn") : t("ph.bet", { who: a ? S.name(a) : "" }); }
       default: return t(`ph.${h.phase}` as Key);
     }
@@ -407,28 +407,7 @@ export class App {
   }
 
   private verdictText(v: Verdict): string {
-    const S = this.S;
-    const nm = (m: string) => (m === S.me ? t("you") : S.name(m));
-    if (v.kind === "cancel") return t("cancelled", { who: v.offenders.map(nm).join(", ") });
-    if (v.kind === "void-timeout" || v.kind === "void-audit") {
-      const f = v.faults[0];
-      const why = tk(`why.${f?.reason ?? "other"}`, {}, "why.other");
-      return v.kind === "void-audit" && v.offenders[0] ? t("redLock", { who: nm(v.offenders[0]), why }) + ". " + t("forfeit", { who: nm(v.offenders[0]), n: -(v.delta[v.offenders[0]] ?? 0) }) + "."
-        : t("voided", { who: v.offenders.map(nm).join(", "), why });
-    }
-    const pots = v.payout?.pots ?? [];
-    const main = pots[0];
-    if (!main) return t("allGreen");
-    const total = pots.reduce((a, p) => a + p.amount, 0);
-    const winners = [...new Set(pots.flatMap((p) => p.winners))];
-    const w = winners[0]!;
-    if (v.endedBy === "showdown" && v.shown[w] && v.board.length === 5) {
-      const hv = evaluate([...v.shown[w]!, ...v.board]);
-      const hand = handName(hv.cat, hv.ranks);
-      if (winners.length > 1 && main.winners.length > 1) return t("winsWith", { who: t("split") + ": " + winners.map(nm).join(", "), n: total, hand });
-      return w === S.me ? t("winsWithMe", { n: total, hand }) : t("winsWith", { who: nm(w), n: total, hand });
-    }
-    return w === S.me ? t("winsMe", { n: total }) : t("wins", { who: nm(w), n: total });
+    return verdictLine(v, this.S.me, (m) => this.S.name(m));
   }
 
   private announce(s: Store) {
