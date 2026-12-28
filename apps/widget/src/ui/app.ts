@@ -100,6 +100,7 @@ export class App {
     if (s === this.S && (why === "verdict")) this.announce(s);
     if (this.screen === "table" && s === this.S) this.renderSoon();
     if (this.screen === "home" && why === "frogs") this.homeSoon();
+    if (s === this.d.store && this.screen === "home" && !this.practice) this.homeSeatChanged();
     if (s === this.d.store && this.screen === "home" && !this.practice) this.resumeIfSeated();
   }
 
@@ -162,7 +163,48 @@ export class App {
   // ------------------------------------------------------------ home
 
   private homeTimer = 0;
-  private homeSoon() { if (this.homeTimer) return; this.homeTimer = window.setTimeout(() => { this.homeTimer = 0; if (this.screen === "home" && !this.ui.querySelector(".modal-wrap")) this.home(); }, 300); }
+  /** re-draw home soon; while a sheet (rules, my frog…) is open, wait until it closes */
+  private homeSoon() {
+    if (this.homeTimer) return;
+    this.homeTimer = window.setTimeout(() => {
+      this.homeTimer = 0;
+      if (this.screen !== "home") return;
+      if (this.ui.querySelector(".modal-wrap")) { this.homeSoon(); return; }
+      this.home();
+    }, 300);
+  }
+
+  /** what the big home button says about my seat: away from the table I still have to see that a hand runs, and that it waits for me */
+  private seatState(): "none" | "seated" | "hand" | "watch" | "turn" {
+    const s = this.d.store, tb = s.table, me = s.me, h = tb.hand;
+    if (!tb.pads.includes(me)) return "none";
+    if (!h) return "seated";
+    if (!h.seats.includes(me)) return "watch";
+    return duty(tb, me)?.step === "act" ? "turn" : "hand";
+  }
+  private homeSeat: ReturnType<App["seatState"]> = "none";
+  private homeSeatChanged() {
+    const st = this.seatState();
+    if (st === this.homeSeat) return;
+    const was = this.homeSeat;
+    this.homeSeat = st;
+    if (st === "turn" && was !== "turn") {
+      // loud enough to notice while reading the rules: a sound and a toast above any open sheet
+      audio.play("plink");
+      this.toast(`🐸 ${t("home.turnToast")}`, true);
+    }
+    this.homeSoon();
+  }
+  private joinButton(): string {
+    const s = this.d.store, f = s.frog, st = this.seatState();
+    this.homeSeat = st;
+    if (st === "none") return `<button class="btn big leaf" data-go="join">${t("join")}<small>${esc(s.name(s.me))} · ${t("level", { n: f.level })}</small></button>`;
+    const h = s.table.hand, d = h ? duty(s.table, s.me) : null;
+    const owe = d?.step === "act" ? d.legal.call : 0;
+    const sub = st === "turn" ? (owe > 0 ? `${t("toCall", { n: owe })} · ${t("home.turnSub")}` : t("home.turnSub"))
+      : st === "hand" ? t("home.inHand") : st === "watch" ? t("home.watch") : t("home.seated", { n: f.level });
+    return `<button class="btn big ${st === "turn" ? "sun nudge" : "leaf"}" data-go="join">${t(st === "turn" ? "home.turn" : "home.back")}<small>${esc(sub)}</small></button>`;
+  }
 
   home() {
     this.screen = "home";
@@ -178,7 +220,7 @@ export class App {
         <h1>${t("title")}</h1>
         <p>${t("tagline")}</p>
       </div>
-      <button class="btn big leaf" data-go="join">${t("join")}<small>${esc(s.name(s.me))} · ${t("level", { n: f.level })}</small></button>
+      ${this.joinButton()}
       <div class="grid2">
         <button class="btn" data-go="practice">${t("practice")}<small>${starSvg(true, 14)} ${p.stars.reduce((a, b) => a + b, 0)}/${PONDS * 3}</small></button>
         <button class="btn" data-go="frog">${t("myFrog")}<small>${t("xpTo", { n: Math.max(0, next - f.xp), l: f.level + 1 })}</small></button>
@@ -188,7 +230,7 @@ export class App {
       <button class="btn wide" data-go="how">${t("howTo")}<small>${t("howToSub")} ${cardHtml(12, this.four)}${cardHtml(11, this.four)}</small></button>
       <p class="note">${pebbleSvg(16)} ${t("playMoney")}</p>
       ${this.d.room.mode === "local" ? `<p class="note">${esc(this.d.room.myName)} · local</p>` : ""}
-    </div>`;
+    </div><div class="toasts home-toasts" id="toasts" aria-live="polite"></div>`;
     this.ui.querySelector(".home")!.addEventListener("click", (ev) => {
       const el = (ev.target as HTMLElement).closest<HTMLElement>("button");
       if (!el) return;

@@ -104,6 +104,10 @@ button { font: inherit; color: inherit; }
 .grow-s { display: none; }
 .status { flex: 1; min-width: 0; color: var(--moon); font-weight: 800; font-size: 14px; text-shadow: 0 1.5px 0 var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toasts { position: absolute; left: 50%; top: calc(62px + var(--safe-t)); transform: translateX(-50%); width: min(92vw, 420px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 5; }
+.home-toasts { position: fixed; top: calc(12px + var(--safe-t)); z-index: 30; }
+.btn.nudge { animation: nudge 1.4s var(--ease) infinite; }
+@keyframes nudge { 0%, 70%, 100% { transform: none; } 78% { transform: scale(1.05, .95); } 88% { transform: scale(.97, 1.04) translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .btn.nudge { animation: none; } }
 .toast { background: var(--paper); border: var(--line) solid var(--ink); border-radius: 14px; box-shadow: var(--sh); padding: 8px 12px; font-weight: 800; font-size: 14px; animation: pop-in 320ms var(--spring); }
 .toast.out { opacity: 0; transform: translateY(-6px); transition: all 260ms var(--ease); }
 .act { margin: auto 8px calc(8px + var(--safe-b)); padding: 8px 10px; max-width: 520px; width: calc(100% - 16px); align-self: center; }
