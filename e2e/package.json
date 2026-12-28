@@ -1,0 +1,15 @@
+{
+  "name": "lockcroak-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:element": "LC_ELEMENT=1 playwright test element.spec.ts",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

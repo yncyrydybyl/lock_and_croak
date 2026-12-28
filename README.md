@@ -49,6 +49,8 @@ apps/widget/      @lockcroak/widget (Vite + PixiJS v8 + matrix-widget-api)
   src/i18n.ts         EN/DE, typed (a missing German key fails tsc)
   test/               room layer tests (hub.ts = an in-memory homeserver for several clients)
 tools/            exhaustive.ts (all 133,784,560 seven-card hands)
+e2e/              standalone Playwright: local (3 tabs, evil tab, closed tab, heads-up + reload), practice,
+                  sizes (380x700 / 1280x720, EN + DE), element (real Element plain + E2EE, LC_ELEMENT=1)
 ```
 
 ## Play locally
@@ -73,4 +75,5 @@ npm test             # vitest (set EXHAUSTIVE=1 to include the 7-card count, ~90
 npm run typecheck
 npm run exhaustive   # the 7-card category count
 npm run build -w @lockcroak/widget
+cd e2e && npm install && npx playwright test   # starts its own dev server, screenshots in e2e/results/
 ```
