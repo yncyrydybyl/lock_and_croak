@@ -163,7 +163,8 @@ export class Store {
     for (const v of this.table.verdicts) this.seenVerdicts.add(v.hand);
     this.creditAll(true);
     this.emit("load");
-    if (ok && this.room.mode === "matrix" && this.needsSync()) this.hello();
+    // local tabs too: a tab that reloads may read back a history with holes, like an E2EE newcomer
+    if (ok && this.room.mode !== "memory" && this.needsSync()) this.hello();
     if (!this.practice && this.room.mode !== "memory") this.publishFrogSoon(500);
   }
 
@@ -241,6 +242,16 @@ export class Store {
     const prev = (e.content as Record<string, unknown>).prev;
     if (e.type === EV.seat || e.type === EV.hand || typeof prev !== "string") return false;
     return !this.ids.has(prev);
+  }
+
+  /**
+   * The running hand names an event (`prev`) this client never saw: its idea of whose turn it is
+   * may be stale, so it must not claim against anyone until a digest filled the hole.
+   */
+  handGap(): boolean {
+    const h = this.table.hand;
+    if (!h) return false;
+    return this.cache.events.some((e) => (e.content as Record<string, unknown>).hand === h.id && this.orphan(e));
   }
 
   /** after loading: is anything missing that only the other frogs can tell us? */

@@ -10,6 +10,7 @@
  *   void-and-forfeit rule after a claim.
  * - Claims: when the wait's deadline (server time) is over, post a claim after a random 0-5 s
  *   jitter, once per wait; again after 10 s if the table did not move (my clock may be early).
+ *   Not while my own view has a hole (a `prev` I never saw): first a hello, then up to 12 s for the digest.
  */
 import {
   type Action, type Card, type Evil, type FrogClient, type Table, type Wait,
@@ -34,12 +35,16 @@ export interface ProtoOptions {
 }
 
 const SECRET_PREFIX = "lockcroak.secret.";
+/** how long a gap holds my claims back while the digest is on its way */
+const GAP_WAIT_MS = 12_000;
 
 export class Proto {
   private sent = new Map<string, number>();
   private claimTimer: unknown = null;
   private claimKey = "";
   private claimedAt = new Map<string, number>();
+  /** when a gap in a hand made me ask for a digest (once per hand: a gap nobody fills is no reason to wait forever) */
+  private gapAsked = new Map<string, number>();
   private clients = new Map<string, FrogClient>();
   private tick: unknown = null;
   private holeCache: { hand: string; cards: Card[] } | null = null;
@@ -192,6 +197,17 @@ export class Proto {
     if (!h || !w || w.who.length === 0) return this.cancelClaim();
     // I am one of the missing: my own duty is on its way, the others claim
     if (w.who.includes(this.me)) return this.cancelClaim();
+    // my chain has a hole (a reload or a late join read back an incomplete history): ask the
+    // others for a digest first; a claim from a stale view would split the table for good
+    if (this.store.handGap()) {
+      const asked = this.gapAsked.get(h.id);
+      if (asked === undefined) {
+        this.gapAsked.set(h.id, this.store.now());
+        if (this.gapAsked.size > 20) this.gapAsked.delete(this.gapAsked.keys().next().value as string);
+        this.store.hello();
+      }
+      if (asked === undefined || this.store.now() - asked < GAP_WAIT_MS) return this.cancelClaim();
+    }
     if (this.store.now() <= w.deadline) return this.cancelClaim();
     const key = `${h.id}|${h.lastId}|${w.step}`;
     const last = this.claimedAt.get(key);

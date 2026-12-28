@@ -102,22 +102,23 @@ export class HubRoom implements Room {
   leave() { this.hub.rooms = this.hub.rooms.filter((r) => r !== this); }
 }
 
-export interface Client { name: string; room: HubRoom; store: Store; proto: Proto; timers: ManualTimers; ls: MemStorage }
+export interface Client { name: string; room: HubRoom; store: Store; proto: Proto; timers: ManualTimers; ls: MemStorage; session: MemStorage }
 
 export const mx = (n: string) => `@${n.toLowerCase()}:example.org`;
 
-export async function client(hub: Hub, name: string, o: { ls?: MemStorage; historyFrom?: number; claims?: boolean; jar?: Jar } = {}): Promise<Client> {
-  const room = new HubRoom(hub, mx(name), name);
+export async function client(hub: Hub, name: string, o: { ls?: MemStorage; historyFrom?: number; claims?: boolean; jar?: Jar; session?: MemStorage; room?: HubRoom } = {}): Promise<Client> {
+  const room = o.room ?? new HubRoom(hub, mx(name), name);
   if (o.historyFrom !== undefined) room.historyFrom = o.historyFrom;
   const timers = new ManualTimers(hub.clock);
   const ls = o.ls ?? new MemStorage();
   const jar = o.jar ?? glassJar();
   let r = name.length * 0.137;
   const rand = () => { r = (r * 9301 + 49297) % 233280 / 233280; return r; };
+  const session = o.session ?? new MemStorage();
   const store = new Store(room, { jar, now: () => hub.clock.now, rand, storage: ls, timers });
-  const proto = new Proto(store, jar, { claims: o.claims ?? true, session: new MemStorage(), timers, rand, tickMs: 1000 });
+  const proto = new Proto(store, jar, { claims: o.claims ?? true, session, timers, rand, tickMs: 1000 });
   await store.load();
-  return { name, room, store, proto, timers, ls };
+  return { name, room, store, proto, timers, ls, session };
 }
 
 /** let microtasks and the hub deliveries run until nothing changes */

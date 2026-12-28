@@ -9,7 +9,7 @@ import { cardsJar, glassJar } from "../src/jar";
 import { PracticeGame } from "../src/practice";
 import { Proto } from "../src/proto";
 import { Store } from "../src/state";
-import { Hub, MemStorage, ManualTimers, client, mx, passive, playHand, settle, tableHash, type Client } from "./hub";
+import { Hub, HubRoom, MemStorage, ManualTimers, client, mx, passive, playHand, settle, tableHash, type Client } from "./hub";
 
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
@@ -435,6 +435,37 @@ describe("room play", () => {
     expect(again.store.table.stacks).toEqual(before.stacks);
     expect(again.store.table.verdictHash).toBe(before.verdictHash);
     expect(again.store.frog.hands).toBe(1); // credited once, not twice
+  });
+
+  it("a reload that misses its own key and shake catches up instead of voiding the hand and blaming the other frog", async () => {
+    const hub = new Hub();
+    const [a, b] = await table3(hub, ["A", "B"]);
+    await a!.proto.startHand();
+    for (let i = 0; i < 20 && b!.store.table.hand?.phase !== "bet"; i++) await settle(hub, [a!, b!]);
+    expect(b!.store.table.hand?.phase).toBe("bet");
+    // A reloads, but its own key and shake never reached the history it reads back
+    // (the lost write of the old shared local log); its local cache was not saved yet either
+    const lost = new Set(hub.log.filter((e) => e.sender === a!.room.me && (e.type === EV.key || e.type === EV.shuffle)).map((e) => e.event_id));
+    expect(lost.size).toBe(2);
+    a!.proto.stop(); a!.store.dispose(); a!.room.leave();
+    const room = new HubRoom(hub, a!.room.me, "A");
+    Object.defineProperty(room, "mode", { value: "local" }); // the local tabs, where it happened
+    const read = room.readTimeline.bind(room);
+    room.readTimeline = async (type, limit) => (await read(type, limit)).filter((e) => !lost.has(e.event_id));
+    const a2 = await client(hub, "A", { room, session: a!.session });
+    const cs = [a2, b!];
+    for (let i = 0; i < 120 && (cs.some((c) => c.store.table.hand) || b!.store.table.verdicts.length === 0); i++) {
+      hub.clock.now += 1000;
+      await settle(hub, cs);
+      for (const c of cs) {
+        const d = duty(c.store.table, c.room.me);
+        if (d?.step === "act") await c.proto.act(passive(d.legal, c.room.me));
+      }
+    }
+    expect(tableHash(a2)).toBe(tableHash(b!));
+    const v = b!.store.lastVerdict()!;
+    expect(v.offenders).not.toContain(b!.room.me);
+    expect(a2.store.lastVerdict()?.hand).toBe(v.hand);
   });
 
   it("ignores malformed, oversized and foreign events", async () => {
