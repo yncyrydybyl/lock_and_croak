@@ -164,6 +164,15 @@ button { font: inherit; color: inherit; }
 .frog-big { display: flex; justify-content: center; }
 .medal { font-size: 24px; opacity: .25; filter: grayscale(1); margin: 2px; }
 .medal.on { opacity: 1; filter: none; }
+.medals { list-style: none; padding: 0; margin: 0; }
+.medals li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--paper-shade); }
+.medals li .medal { font-size: 28px; flex: none; }
+.medals .tag { font-size: 12px; font-weight: 800; color: #2f7a3a; }
+.how { list-style: none; padding: 0; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 6px; }
+.how .chip { display: inline-block; min-width: 74px; text-align: center; padding: 2px 8px; margin-right: 4px; border: 1.5px solid var(--ink); border-radius: 10px; font-family: Fredoka, sans-serif; font-weight: 600; }
+.how .chip.berry { background: var(--berry); color: #fff; } .how .chip.leaf { background: var(--lily); } .how .chip.sun { background: var(--sun); }
+.ranks { list-style: none; padding: 0; margin: 4px 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.ranks .cards { white-space: nowrap; }
 
 @keyframes pop-in { from { transform: scale(.8); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes sheet-in { from { transform: translateY(30px) scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }

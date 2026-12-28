@@ -99,6 +99,7 @@ export class App {
     if (s === this.S && (why === "verdict")) this.announce(s);
     if (this.screen === "table" && s === this.S) this.renderSoon();
     if (this.screen === "home" && why === "frogs") this.homeSoon();
+    if (s === this.d.store && this.screen === "home" && !this.practice) this.resumeIfSeated();
   }
 
   // ------------------------------------------------------------ chrome
@@ -183,14 +184,15 @@ export class App {
         <button class="btn" data-go="board">${t("board")}<small>${t("gallery")}</small></button>
         <button class="btn" data-go="explain">${t("explainer")}<small>🔒🫙🔑</small></button>
       </div>
+      <button class="btn wide" data-go="how">${t("howTo")}<small>${t("howToSub")} ${cardHtml(12, this.four)}${cardHtml(11, this.four)}</small></button>
       <p class="note">${pebbleSvg(16)} ${t("playMoney")}</p>
-      ${this.d.jar.real ? "" : `<p class="note warn">🧪 ${t("testJar")}</p>`}
       ${this.d.room.mode === "local" ? `<p class="note">${esc(this.d.room.myName)} · local</p>` : ""}
     </div>`;
     this.ui.querySelector(".home")!.addEventListener("click", (ev) => {
       const el = (ev.target as HTMLElement).closest<HTMLElement>("button");
       if (!el) return;
       if (this.chrome(el)) return;
+      this.autoResume = false;
       audio.unlock();
       audio.play("tap");
       const go = el.dataset.go;
@@ -199,15 +201,29 @@ export class App {
       else if (go === "frog") this.myFrog();
       else if (go === "board") this.board();
       else if (go === "explain") this.explainer();
+      else if (go === "how") this.howTo();
     });
+    this.pond.setTableVisible(false);
     this.pond.setViewport({ x: 0, y: 0, w: this.ui.clientWidth, h: this.ui.clientHeight });
     this.applyScene();
   }
 
   private join() {
+    this.autoResume = false;
     this.screen = "table";
     this.table();
     if (!ls.get("lockcroak.seenExplainer")) { ls.set("lockcroak.seenExplainer", "1"); this.explainer(); }
+  }
+
+  /** after a reload: back to the table at once when I still sit at it (until I tap something on home) */
+  private autoResume = true;
+  resumeIfSeated(): boolean {
+    const s = this.d.store;
+    if (!this.autoResume || this.screen !== "home" || this.ui.querySelector(".modal-wrap") || !s.table.pads.includes(s.me)) return false;
+    this.autoResume = false;
+    this.screen = "table";
+    this.table();
+    return true;
   }
 
   // ------------------------------------------------------------ table
@@ -215,6 +231,7 @@ export class App {
   table() {
     this.screen = "table";
     this.raiseOpen = false;
+    this.pond.setTableVisible(true);
     document.getElementById("splash")?.remove();
     this.ui.innerHTML = `<div class="tablebox">
       <header class="hud">
@@ -243,12 +260,41 @@ export class App {
     this.raf = requestAnimationFrame(() => { this.raf = 0; if (this.screen === "table") this.render(); else this.applyScene(); });
   }
 
+  /**
+   * Colours as drawn: two frogs at one table never share a colour (their padlocks must differ).
+   * Frogs that picked a colour in their profile keep it first, in pad order; the rest take the next
+   * free one. Every client computes the same from the same table.
+   */
+  private colorOf = (u: string): number => {
+    const S = this.S, tb = S.table;
+    const key = tb.pads.map((m) => (m ? `${m}:${S.colorOf(m)}:${S.frogOf(m) ? 1 : 0}` : "")).join("|");
+    if (key !== this.colorKey) {
+      this.colorKey = key;
+      const used = new Set<number>(), m = new Map<string, number>();
+      const seated = tb.pads.filter((x): x is string => !!x);
+      for (const pass of [true, false]) {
+        for (const x of seated) {
+          if (!!S.frogOf(x) !== pass) continue;
+          let c = S.colorOf(x);
+          if (used.has(c)) c = [0, 1, 2, 3, 4, 5].find((k) => !used.has(k)) ?? c;
+          used.add(c);
+          m.set(x, c);
+        }
+      }
+      this.colorMap = m;
+    }
+    return this.colorMap.get(u) ?? S.colorOf(u);
+  };
+  private colorKey = "";
+  private colorMap = new Map<string, number>();
+
   private applyScene() {
     const S = this.S, P = this.P;
+    this.pond.setSitHints(!this.practice);
     const fresh = S.fresh[S.fresh.length - 1] ?? null;
     const w = P.currentWait();
     this.pond.apply(buildScene({
-      me: S.me, table: S.table, name: (u) => S.name(u), colorOf: (u) => S.colorOf(u), hatOf: (u) => S.frogOf(u)?.look.hat ?? 0,
+      me: S.me, table: S.table, name: (u) => S.name(u), colorOf: this.colorOf, hatOf: (u) => S.frogOf(u)?.look.hat ?? 0,
       hole: P.hole(), verdict: fresh, wait: w ? { deadline: w.deadline, ...(w.grace !== undefined ? { grace: w.grace } : {}) } : null, four: this.four,
     }));
   }
@@ -297,7 +343,7 @@ export class App {
     let body = "";
     const seated = tb.pads.includes(me);
     if (!seated) {
-      body = this.practice ? "" : `<p class="hint">${t("tapPad")}</p>`;
+      body = this.practice ? "" : `<p class="hint">${t("tapPad")}</p><p class="hint small"><button class="link" data-a="how">${t("howTo")}</button></p>`;
     } else if (h && h.seats.includes(me)) {
       const d = duty(tb, me);
       if (d?.step === "act") body = this.betting(d.legal);
@@ -343,7 +389,21 @@ export class App {
   private lastResultLine(): string {
     const v = this.S.lastVerdict();
     if (!v) return "";
-    return this.verdictText(v);
+    return [this.verdictText(v), this.myPart(v), v.kind === "ok" ? t("allGreen") : ""].filter(Boolean).join(" ");
+  }
+
+  /** what my own hand was, so a beginner sees why it was won or lost */
+  private myPart(v: Verdict): string {
+    const me = this.S.me;
+    if (v.kind !== "ok" || !v.seats.includes(me)) return "";
+    const won = (v.payout?.pots ?? []).some((p) => p.winners.includes(me));
+    const mine = v.shown[me];
+    if (mine && v.board.length === 5) {
+      if (won) return "";
+      const hv = evaluate([...mine, ...v.board]);
+      return t("youHad", { hand: handName(hv.cat, hv.ranks) });
+    }
+    return won ? "" : t("youFolded");
   }
 
   private verdictText(v: Verdict): string {
@@ -376,8 +436,8 @@ export class App {
     if (!v || v.hand === this.shownVerdict) return;
     this.shownVerdict = v.hand;
     if (this.screen !== "table") return;
-    const msg = this.verdictText(v) + (v.kind === "ok" ? ` ${t("allGreen")}` : "");
-    this.toast(msg, true);
+    // seated frogs read the result in the panel below; only onlookers get it as a toast
+    if (!s.table.pads.includes(s.me)) this.toast(this.verdictText(v) + (v.kind === "ok" ? ` ${t("allGreen")}` : ""), true);
     const b = s.cache.gallery.find((g) => g.hand === v.hand);
     if (b) this.toast(`🎭 ${t("bluffNew", { who: s.name(b.bluffer), cards: b.bluffCards.map((c) => cardHtml(c, this.four)).join(" ") })}`, false, true);
   }
@@ -393,9 +453,9 @@ export class App {
     const kind = lg.raise?.kind ?? (h.bet.toCall > 0 ? "raise" : "bet");
     return `<p class="hint turn">${t("yourTurn")}${lg.call ? ` · ${t("toCall", { n: lg.call })}` : ""}</p>
       <div class="row bet">
-        <button class="btn berry" data-a="fold" ${lg.fold ? "" : "disabled"}>${t("fold")}</button>
-        <button class="btn leaf" data-a="cc">${cc}</button>
-        ${canRaise ? `<button class="btn sun" data-a="raise" aria-expanded="${this.raiseOpen}">${kind === "bet" ? t("betBtn") : t("raiseBtn")}</button>` : ""}
+        <button class="btn berry" data-a="fold" ${lg.fold ? "" : "disabled"}>${t("fold")}<small>${t("foldHint")}</small></button>
+        <button class="btn leaf" data-a="cc">${cc}<small>${lg.check ? t("checkHint") : t("callHint")}</small></button>
+        ${canRaise ? `<button class="btn sun" data-a="raise" aria-expanded="${this.raiseOpen}">${kind === "bet" ? t("betBtn") : t("raiseBtn")}<small>${t("raiseHint")}</small></button>` : ""}
       </div>
       ${this.raiseOpen && canRaise ? `<div class="raise-box">
         <div class="row small">
@@ -470,6 +530,7 @@ export class App {
       case "back": audio.play("tap"); void this.P.seat("back"); break;
       case "leave": void this.confirm(t("leave") + "?").then((y) => { if (y) void this.P.seat("leave"); }); break;
       case "details": this.audit(); break;
+      case "how": audio.play("tap"); this.howTo(); break;
     }
   }
 
@@ -492,6 +553,15 @@ export class App {
     const land = W / Math.max(1, H) >= 5 / 4;
     if (land && act) this.pond.setViewport({ x: 0, y: top, w: W - act.offsetWidth - 12, h: H - top });
     else this.pond.setViewport({ x: 0, y: top, w: W, h: H - top - (act?.offsetHeight ?? 0) - 6 });
+    // toasts sit under the top frog's name and between the side frogs, so they never hide a frog
+    const toasts = document.getElementById("toasts");
+    if (toasts) {
+      const b = this.pond.toastBand(), r = this.ui.getBoundingClientRect();
+      const w = Math.max(220, Math.min(420, b.width));
+      toasts.style.top = `${Math.max(top + 4, Math.round(b.top - r.top))}px`;
+      toasts.style.width = `${Math.round(w)}px`;
+      toasts.style.left = `${Math.round(b.left - r.left + b.width / 2)}px`;
+    }
   }
 
   // ------------------------------------------------------------ sheets
@@ -540,6 +610,40 @@ export class App {
     }, "ex-sheet");
   }
 
+  /** poker in one minute: the goal, the cards, the four choices, the blinds and which hand wins */
+  howTo() {
+    const c = (r: number, su: number) => su * 13 + r;
+    // example hands, best first (rank 0 = two ... 12 = ace; suit 0 clubs, 1 diamonds, 2 hearts, 3 spades)
+    const ex: number[][] = [
+      [c(12, 2), c(11, 2), c(10, 2), c(9, 2), c(8, 2)],
+      [c(7, 3), c(6, 3), c(5, 3), c(4, 3), c(3, 3)],
+      [c(6, 0), c(6, 1), c(6, 2), c(6, 3), c(11, 0)],
+      [c(10, 0), c(10, 2), c(10, 3), c(3, 1), c(3, 2)],
+      [c(12, 1), c(9, 1), c(6, 1), c(2, 1), c(0, 1)],
+      [c(8, 0), c(7, 2), c(6, 3), c(5, 1), c(4, 0)],
+      [c(5, 0), c(5, 1), c(5, 3), c(11, 2), c(0, 0)],
+      [c(9, 1), c(9, 3), c(2, 0), c(2, 2), c(12, 0)],
+      [c(8, 2), c(8, 3), c(11, 1), c(4, 0), c(1, 2)],
+      [c(12, 3), c(10, 0), c(7, 1), c(3, 2), c(1, 0)],
+    ];
+    const ranks = ex.map((cards, i) => `<li><span class="muted">${10 - i}.</span> <span class="cards">${cards.map((x) => cardHtml(x, this.four)).join("")}</span><br>${t(`rk.${9 - i}` as Key)}</li>`).join("");
+    this.sheet(`<h2>${t("howTo")}</h2>
+      <h3>${t("how.goalT")}</h3><p>${t("how.goal")}</p>
+      <h3>${t("how.cardsT")}</h3><p>${t("how.cards")}</p>
+      <h3>${t("how.turnT")}</h3><p>${t("how.turn")}</p>
+      <ul class="how">
+        <li><b class="chip berry">${t("fold")}</b> ${t("how.fold")}</li>
+        <li><b class="chip leaf">${t("check")}</b> ${t("how.check")}</li>
+        <li><b class="chip leaf">${t("call", { n: "" }).trim()}</b> ${t("how.call")}</li>
+        <li><b class="chip sun">${t("raiseBtn").replace("…", "")}</b> ${t("how.raise")}</li>
+        <li><b class="chip sun">${t("allin")}</b> ${t("how.allin")}</li>
+      </ul>
+      <h3>${t("how.blindsT")}</h3><p>${t("how.blinds")}</p>
+      <h3>${t("how.ranksT")}</h3><p>${t("how.ranks")}</p>
+      <ol class="ranks">${ranks}</ol>
+      <p class="note">🎓 ${t("how.tip")}</p>`, undefined, "how-sheet");
+  }
+
   private menu() {
     const S = this.d.store;
     const tb = S.table;
@@ -549,6 +653,7 @@ export class App {
       <label class="set"><span>${t("night")}</span><input type="checkbox" ${audio.bedOn ? "checked" : ""} data-set="bed"></label>
       <label class="set"><span>${t("deck4")}</span><input type="checkbox" ${this.four ? "checked" : ""} data-set="deck4"></label>
       <div class="col">
+        <button class="btn" data-m="how">${t("howTo")}</button>
         <button class="btn" data-m="explain">${t("explainer")}</button>
         <button class="btn" data-m="board">${t("board")}</button>
         ${this.S.lastVerdict() ? `<button class="btn" data-m="details">${t("details")}</button>` : ""}
@@ -568,6 +673,7 @@ export class App {
         if (!m) return;
         close();
         if (m === "explain") this.explainer();
+        if (m === "how") this.howTo();
         if (m === "board") this.board();
         if (m === "details") this.audit();
         if (m === "leave") void this.P.seat("leave");
@@ -586,7 +692,7 @@ export class App {
       const red = v.kind === "void-audit" && v.offenders.includes(m);
       const c0 = v.cards?.[2 * i], c1 = v.cards?.[2 * i + 1];
       const delta = v.delta[m] ?? 0;
-      return `<li>${lockSvg(frogHex(S.colorOf(m)), 28, red || (f && v.kind !== "ok") ? "red" : "green")}
+      return `<li>${lockSvg(frogHex(this.colorOf(m)), 28, red || (f && v.kind !== "ok") ? "red" : "green")}
         <b>${esc(m === S.me ? t("you") : S.name(m))}</b>
         <span class="muted">${f ? t("auditBad", { why: tk(`why.${f.reason}`, {}, "why.other") }) : t("auditOk")}</span>
         <span class="cards">${c0 != null && c1 != null ? cardHtml(c0, this.four) + cardHtml(c1, this.four) : ""}</span>
@@ -596,7 +702,7 @@ export class App {
       <p>${esc(this.verdictText(v))}</p>
       <ul class="audit">${rows}</ul>
       ${v.board.length ? `<p>${v.board.map((c) => cardHtml(c, this.four)).join(" ")}</p>` : ""}
-      ${this.d.jar.real ? "" : `<p class="note warn">🧪 ${t("testJar")}</p>`}`);
+      ${this.d.jar.real || !this.practice ? "" : `<p class="note">🎓 ${t("practiceLabel")}</p>`}`);
   }
 
   board() {
@@ -637,7 +743,11 @@ export class App {
         <h3>${t("hat")}</h3>
         <div class="choices">${[0, 1, 2, 3, 4, 5, 6].map((h) => `<button class="choice${f.look.hat === h ? " on" : ""}" data-hat="${h}" ${h < u.hats ? "" : "disabled"}><small>${t(`hat.${h}` as Key)}</small>${h < u.hats ? "" : `<small class="muted">${t("lockedAt", { n: Math.max(2, h + 1) })}</small>`}</button>`).join("")}</div>
         <h3>${t("medals")}</h3>
-        <p>${MEDALS.map((m) => `<span class="medal${f.medals.includes(m.id) ? " on" : ""}" title="${esc(getLang() === "de" ? m.de : m.en)}">${m.icon}</span>`).join("")}</p>`;
+        <ul class="medals">${MEDALS.map((m) => {
+          const got = f.medals.includes(m.id);
+          return `<li class="${got ? "got" : ""}"><span class="medal${got ? " on" : ""}" aria-hidden="true">${m.icon}</span>
+            <div><b>${esc(getLang() === "de" ? m.de : m.en)}</b>${got ? ` <span class="tag">✓ ${t("medalGot")}</span>` : ""}<br><span class="muted">${tk(`md.${m.id}`)}</span></div></li>`;
+        }).join("")}</ul>`;
     };
     this.sheet(`<h2>${t("myFrog")}</h2><div class="frog-edit"></div>`, (box) => {
       paint(box);
@@ -682,7 +792,8 @@ export class App {
     this.practice = g;
     // bots wear their own colour (Pip, Bo, ...); I look like my frog
     const myLook = this.d.store.frog.look;
-    g.store.colorOf = (u: string) => (u === g.room.me ? myLook.color : (g.bots.findIndex((b) => b.mxid === u) + 0) % 6);
+    const botColors = [0, 1, 2, 3, 4, 5].filter((c) => c !== myLook.color);
+    g.store.colorOf = (u: string) => (u === g.room.me ? myLook.color : botColors[Math.max(0, g.bots.findIndex((b) => b.mxid === u)) % botColors.length]!);
     this.practiceOff = g.store.on((why) => this.onStore(g.store, why));
     this.screen = "table";
     this.table();

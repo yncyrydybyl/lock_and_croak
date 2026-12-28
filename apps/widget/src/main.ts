@@ -38,6 +38,7 @@ async function boot() {
   const { App } = await import("./ui/app");
   const app = new App({ room, store, proto, jar, serverNow: now });
   app.home();
+  app.resumeIfSeated();
   if (DEV) (window as unknown as { lockcroak: unknown }).lockcroak = { store, proto, app, room };
 }
 

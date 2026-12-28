@@ -15,6 +15,7 @@
  */
 import { WidgetApi, WidgetApiToWidgetAction, type IWidgetApiRequest, type IRoomEvent } from "matrix-widget-api";
 import { clientIdOf, MEMBER, startCapabilities } from "./capabilities";
+import { t } from "../i18n";
 
 export interface RoomEvent {
   type: string;
@@ -270,12 +271,14 @@ export class LocalRoom implements Room {
     if (!name) {
       name = this.store.getItem("lockcroak.local.name");
       if (!name) {
-        name = `Frog ${Math.floor(Math.random() * 900 + 100)}`;
+        name = t("frogName", { n: Math.floor(Math.random() * 900 + 100) });
         this.store.setItem("lockcroak.local.name", name);
       }
     }
-    this.myName = name.slice(0, 24);
-    this.me = `@${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "frog"}:local`;
+    // a generated name follows the language ("Frog 822" / "Frosch 822"); the id stays the same
+    const gen = /^(?:Frog|Frosch) (\d{3})$/.exec(name);
+    this.myName = (gen ? t("frogName", { n: gen[1]! }) : name).slice(0, 24);
+    this.me = `@${(gen ? `frog-${gen[1]}` : name.toLowerCase().replace(/[^a-z0-9]+/g, "-")) || "frog"}:local`;
     this.names.set(this.me, this.myName);
     for (const e of this.log() as Named[]) if (e.sender_name) this.names.set(e.sender, e.sender_name);
     try {
