@@ -60,8 +60,29 @@ widget asks for only inside Element Web (to maximise itself). No other game list
 | One round inside the APK | Tapped Play ("Your own board") twice | **Blocked by the server**: `M_UNKNOWN 503 "Unable to introspect the access token"` from `matrix.marcade.app` (`apk-04-play.png`, `apk-05-play-retry.png`). `/_matrix/client/versions` answers 200, so Synapse is up, but every authenticated call fails token introspection: the auth service (MAS) is failing. Not a game problem |
 | One round of the same dist on the same emulator | Chrome on the emulator, `http://10.0.2.2:4199/?mode=local&name=Bea` (the dist served from the host), Practice pond 1 vs 1 bot | Hands 1-4 played to the audit (`apk-06…apk-11`). EN result line: "Pip wins 40 with a flush, ace high. You had three sevens. Every lock is green. Fair hand!" DE: "Pip gewinnt 80 mit einem Paar Damen. Du hattest ein Paar Sechsen. Alle Schlösser sind grün. Faire Runde!" |
 | QA issue "seated frog on home" | `npx playwright test tests/local.spec.ts -g "seated frog on the home screen"` (added with the fix) | passed |
+| Re-run after the hosting setup (2026-12-28) | `npm run typecheck`; `npx vitest run`; `npm run build -w @lockcroak/widget`; `cd e2e && npx tsc -p . && LC_PORT=<random> npx playwright test` | typecheck clean; 149 passed, 1 skipped (13 files); build ok; e2e 11 passed, 2 skipped (the real-Element specs, gated by `LC_ELEMENT=1`) |
+| Hosting image | `deploy/build-context` staged as `deploy.sh` does, `podman build`, `podman run -p 127.0.0.1:<random>:8080`, then container and image removed | `/` 200, `/healthz` 200, `/index.html` 200 (`Cache-Control: no-cache`), unknown path 200 (SPA fallback), `/assets/nope.js` 404, a hashed JS asset 200 with `Content-Encoding: br` and `immutable`. Headless Chrome on the container: home and a practice table render (Pixi canvas), no CSP violations or page errors |
+| Helm chart | `helm lint` / `helm template` (local only, no cluster) | lint ok; renders BuildConfig, ImageStream, Deployment, Service, Route for host `lock-and-croak.widgets.datanauten.de`, image `…/marcade/lock-and-croak:latest` |
 
 The `apk-*.png` screenshots are in `e2e/results/`, which is git-ignored, so they stay local.
+
+## Hosting setup (`deploy/`)
+
+Ported from Bunkerfunk's `deploy/` (same house pattern as the marcade widgets): `Dockerfile` (alpine stage
+precompresses `dist/` with gzip + brotli, `nginx-unprivileged` serves it on :8080), `nginx/default.conf.template`
+(CSP, cache rules, SPA fallback with real 404s under `/assets/`, `/healthz`), Helm chart
+`helm/lock-and-croak/` (BuildConfig + ImageStream + Deployment with ImageChange trigger + Service + cert-manager
+edge-TLS Route), `deploy.sh` (npm ci, `npm run build -w @lockcroak/widget`, helm, `oc start-build --from-dir`,
+rollout, verify; keeps the previous release's hashed assets for 14 days), `README.md`, `.gitignore`
+(`build-context/`). Names: release/image/route `lock-and-croak`, namespace `marcade`, host
+`lock-and-croak.widgets.datanauten.de`, env prefix `CROAK_` (`CROAK_CONNECT_SRC`, `CROAK_FRAME_ANCESTORS`,
+`NGINX_ENVSUBST_FILTER=^CROAK_`).
+
+CSP is strict: `script-src 'self'` **without** `'wasm-unsafe-eval'` (the game ships no WebAssembly; Pixi is
+loaded with `pixi.js/unsafe-eval`), `connect-src 'self'`, `default-src 'none'`, no `X-Frame-Options`
+(framing via `frame-ancestors … *` for Element Desktop's `vector://vector`). The CSP meta in the built
+`index.html` (`apps/widget/vite.config.ts`) still lists `'wasm-unsafe-eval'` and `connect-src data: blob:`;
+browsers enforce both policies, so the header wins. Nothing was deployed: `deploy.sh` needs a human `oc login`.
 
 ## Open issues
 
@@ -77,6 +98,14 @@ Both major findings from the QA pass are **fixed** in the pinned commit:
    kings.") Hand names are now lowercase with an article in English and in the right case after "mit" and
    "hattest" in German. Covered by `apps/widget/test/words.test.ts` and seen on the emulator (lines above).
 
+Re-checked on 2026-12-28 for the follow-up task (no code change needed, both already in `09c1c87` / `0ccd282`):
+home shows "Back to the table" with "A hand is running and you are in it" / "A hand is running · you play the
+next one" / "You sit at the table", and a sun-coloured "Your turn!" button (DE "Zurück zum Tisch",
+"Du bist dran!"); result lines read "with a pair of fours", "only the highest card, an ace", DE "mit einem
+Paar Vieren", "mit zwei Paaren, Damen und Dreien", "Du hattest nur die höchste Karte, einen König" (the
+apposition takes the accusative of "Karte"; "ein König" appears in the nominative only, so the line keeps
+"einen König" on purpose).
+
 Still open:
 
 - **minor**: in the practice pond list, the three empty stars of the unlocked Pond 1 are drawn dark navy and
@@ -84,6 +113,10 @@ Still open:
 - **minor**: the dist also ships `.woff` fallbacks. `BundledWidget.mimeOf` knows `woff2` but not `woff`, so
   those would be served as `application/octet-stream`. Every WebView in the target range loads the `woff2`
   first, so this has no visible effect.
+- **minor**: the CSP meta in `apps/widget/vite.config.ts` still allows `'wasm-unsafe-eval'` and
+  `connect-src data: blob:`, which the game does not use. Harmless under the stricter nginx header, but
+  inside the APK (no nginx) only the meta applies; tightening it changes the bundle, so `bundle.rev` would have
+  to move too.
 - The six other games in `app.json` have no `-Pmarcade.widgetDist.<id>` in this local build and log "no widget
   bundle"; that is expected for a three-game test build, not a defect.
 
@@ -109,5 +142,7 @@ Still open:
    the access token" (seen 2026-12-28 02:21-02:23). After that, play one round inside the APK.
 4. Redeploy the provisioner with `games/lock_and_croak` (join pages, game space `#lock_and_croak:marcade.app`,
    single-game accounts). The Marcade app itself does not need it.
-5. Hosting/DNS for `https://lock-and-croak.widgets.datanauten.de/` and a store catalog entry, only for Element
-   Web / the web store (never `build:store` from an agent).
+5. Hosting for `https://lock-and-croak.widgets.datanauten.de/`: the setup is ready in `deploy/` (see above, and
+   `deploy/README.md`); a human runs `oc login --web https://api.astra.dtn10.de:6443` and `deploy/deploy.sh`.
+   DNS is covered by the existing `*.widgets.datanauten.de` wildcard. A store catalog entry is a separate step
+   (never `build:store` from an agent).
