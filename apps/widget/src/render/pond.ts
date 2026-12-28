@@ -118,6 +118,16 @@ export class PondView {
 
   setLabels(f: (key: "check" | "fold" | "call" | "bet" | "raise" | "allin", n?: number) => string) { this.label = f; }
   setServerClock(f: () => number) { this.serverNow = f; }
+  /** the home screen shows only the moonlit water (no pads, jar or leaf under the menu) */
+  setTableVisible(on: boolean) { this.world.visible = on; }
+  private sitHints = true;
+  /** '+' on free pads only where tapping one seats you (not in practice) */
+  setSitHints(on: boolean) {
+    if (on === this.sitHints) return;
+    this.sitHints = on;
+    for (const v of this.pads) v.frogKey = "redraw";
+    if (this.scene) this.paintPads(this.scene);
+  }
 
   private async init() {
     await this.app.init({ backgroundAlpha: 0, antialias: true, resolution: Math.min(devicePixelRatio || 1, 2), autoDensity: true, width: 10, height: 10 });
@@ -226,10 +236,16 @@ export class PondView {
     bubble.visible = false;
     bubble.position.set(0, -PAD_R - 14);
     root.addChild(pad, cards, frogBox, lock, chip, name, stack, bet, bubble);
-    // toward the centre for bets and small cards
+    // toward the centre for bets and small cards; the top pad has its name below it, so its cards go
+    // to its right and its bet to its left, clear of the labels
     const cx = 190 - x, cy = BOARD_Y - y, d = Math.hypot(cx, cy) || 1;
-    bet.position.set((cx / d) * (PAD_R + 16), (cy / d) * (PAD_R + 14));
-    cards.position.set((cx / d) * (PAD_R + 6) + (slot === 0 ? -PAD_R - 18 : 0), (cy / d) * (PAD_R - 6));
+    if (slot === 3) {
+      cards.position.set(PAD_R + 22, 2);
+      bet.position.set(-PAD_R - 22, 4);
+    } else {
+      bet.position.set((cx / d) * (PAD_R + 16), (cy / d) * (PAD_R + 14));
+      cards.position.set((cx / d) * (PAD_R + 6) + (slot === 0 ? -PAD_R - 18 : 0), (cy / d) * (PAD_R - 6));
+    }
     root.eventMode = "static";
     root.cursor = "pointer";
     root.hitArea = new Circle(0, 0, PAD_R + 8);
@@ -289,7 +305,8 @@ export class PondView {
       v.mxid = seat.mxid;
       const acting = !!seat.mxid && s.actor === seat.mxid;
       drawPad(v.pad, PAD_R, acting || seat.me, !seat.mxid);
-      const fk = seat.mxid ? `${seat.mxid}|${seat.color}|${seat.hat}` : "";
+      v.root.cursor = seat.mxid || this.sitHints ? "pointer" : "default";
+      const fk = seat.mxid ? `${seat.mxid}|${seat.color}|${seat.hat}` : this.sitHints ? "+" : "";
       if (fk !== v.frogKey) {
         v.frogKey = fk;
         v.frogBox.removeChildren().forEach((c) => c.destroy({ children: true }));
@@ -298,7 +315,7 @@ export class PondView {
           v.frog = makeFrog(seat.color, seat.hat, FROG_R);
           v.frogBox.addChild(v.frog.root);
           if (this.scene) this.pop(v.frogBox);
-        } else {
+        } else if (this.sitHints) {
           const plus = new Graphics();
           plus.circle(0, 0, 12).fill({ color: PAL.moon, alpha: 0.18 }).stroke({ width: 2, color: PAL.moon, alpha: 0.6 });
           plus.moveTo(-5, 0).lineTo(5, 0).moveTo(0, -5).lineTo(0, 5).stroke({ width: 2.4, color: PAL.moon, cap: "round" });
@@ -668,6 +685,18 @@ export class PondView {
         this.ripples.ellipse(r.x, r.y + 10 * this.k, (20 + 60 * k) * this.k, (8 + 22 * k) * this.k).stroke({ width: 2, color: 0x8fc7da, alpha: (1 - k) * 0.7 });
       }
     }
+  }
+
+  /**
+   * Where toasts may go (page px): below the top pad's labels and between the side pads, so a toast
+   * never hides a frog, its name or its glints.
+   */
+  toastBand(): { top: number; left: number; width: number } {
+    const [x3, y3] = SLOT[3]!;
+    const top = this.world.toGlobal({ x: x3, y: y3 + PAD_R + 26 }).y;
+    const l = this.world.toGlobal({ x: SLOT[2]![0] + PAD_R + 8, y: 0 }).x;
+    const r = this.world.toGlobal({ x: SLOT[4]![0] - PAD_R - 8, y: 0 }).x;
+    return { top, left: l, width: Math.max(0, r - l) };
   }
 
   /** the design-space centre of my pad in page pixels (for DOM overlays) */
