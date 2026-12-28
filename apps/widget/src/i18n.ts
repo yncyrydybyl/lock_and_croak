@@ -152,6 +152,31 @@ const en = {
   "h.royal": "Royal flush",
   ranks: "two,three,four,five,six,seven,eight,nine,ten,jack,queen,king,ace",
   ranksP: "twos,threes,fours,fives,sixes,sevens,eights,nines,tens,jacks,queens,kings,aces",
+  ranksD: "a two,a three,a four,a five,a six,a seven,an eight,a nine,a ten,a jack,a queen,a king,an ace",
+  ranksPD: "twos,threes,fours,fives,sixes,sevens,eights,nines,tens,jacks,queens,kings,aces",
+  ranksTo: "the two,the three,the four,the five,the six,the seven,the eight,the nine,the ten,the jack,the queen,the king,the ace",
+  ranksA: "a two,a three,a four,a five,a six,a seven,an eight,a nine,a ten,a jack,a queen,a king,an ace",
+  // the hand inside a sentence: "with …" (hd = dative in German) and "You had …" (ha = accusative)
+  "hd.high": "the highest card, {rD}",
+  "hd.pair": "a pair of {rs}",
+  "hd.twoPair": "two pairs, {rs} and {rs2}",
+  "hd.trips": "three {rsD}",
+  "hd.straight": "a straight to {rTo}",
+  "hd.flush": "a flush, {r} high",
+  "hd.fullHouse": "a full house, {rs} over {rs2}",
+  "hd.quads": "four {rsD}",
+  "hd.straightFlush": "a straight flush to {rTo}",
+  "hd.royal": "a royal flush",
+  "ha.high": "only the highest card, {rA}",
+  "ha.pair": "a pair of {rs}",
+  "ha.twoPair": "two pairs, {rs} and {rs2}",
+  "ha.trips": "three {rs}",
+  "ha.straight": "a straight to {rTo}",
+  "ha.flush": "a flush, {r} high",
+  "ha.fullHouse": "a full house, {rs} over {rs2}",
+  "ha.quads": "four {rs}",
+  "ha.straightFlush": "a straight flush to {rTo}",
+  "ha.royal": "a royal flush",
 
   // practice
   pond: "Pond {n}",
@@ -417,6 +442,30 @@ const de: Dict = {
   "h.royal": "Royal Flush",
   ranks: "Zwei,Drei,Vier,Fünf,Sechs,Sieben,Acht,Neun,Zehn,Bube,Dame,König,Ass",
   ranksP: "Zweien,Dreien,Vieren,Fünfen,Sechsen,Siebenen,Achten,Neunen,Zehnen,Buben,Damen,Könige,Asse",
+  ranksA: "eine Zwei,eine Drei,eine Vier,eine Fünf,eine Sechs,eine Sieben,eine Acht,eine Neun,eine Zehn,einen Buben,eine Dame,einen König,ein Ass",
+  ranksD: "einer Zwei,einer Drei,einer Vier,einer Fünf,einer Sechs,einer Sieben,einer Acht,einer Neun,einer Zehn,einem Buben,einer Dame,einem König,einem Ass",
+  ranksPD: "Zweien,Dreien,Vieren,Fünfen,Sechsen,Siebenen,Achten,Neunen,Zehnen,Buben,Damen,Königen,Assen",
+  ranksTo: "zur Zwei,zur Drei,zur Vier,zur Fünf,zur Sechs,zur Sieben,zur Acht,zur Neun,zur Zehn,zum Buben,zur Dame,zum König,zum Ass",
+  "hd.high": "der höchsten Karte, {rD}",
+  "hd.pair": "einem Paar {rsD}",
+  "hd.twoPair": "zwei Paaren, {rs} und {rs2}",
+  "hd.trips": "drei {rsD}",
+  "hd.straight": "einer Straße bis {rTo}",
+  "hd.flush": "einem Flush, {r} hoch",
+  "hd.fullHouse": "einem Full House, {rs} über {rs2}",
+  "hd.quads": "vier {rsD}",
+  "hd.straightFlush": "einem Straight Flush bis {rTo}",
+  "hd.royal": "einem Royal Flush",
+  "ha.high": "nur die höchste Karte, {rA}",
+  "ha.pair": "ein Paar {rs}",
+  "ha.twoPair": "zwei Paare, {rs} und {rs2}",
+  "ha.trips": "drei {rs}",
+  "ha.straight": "eine Straße bis {rTo}",
+  "ha.flush": "einen Flush, {r} hoch",
+  "ha.fullHouse": "ein Full House, {rs} über {rs2}",
+  "ha.quads": "vier {rs}",
+  "ha.straightFlush": "einen Straight Flush bis {rTo}",
+  "ha.royal": "einen Royal Flush",
 
   pond: "Teich {n}",
   pondBots: "{n} Frosch-Bots",
@@ -583,4 +632,17 @@ export function handName(cat: number, ranks: readonly number[]): string {
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const out = t(key, { r: r[a] ?? "", rs: p[a] ?? "", rs2: p[b] ?? "" });
   return cap(out);
+}
+
+/** the hand as it reads inside a sentence: "with a pair of kings" / "mit einem Paar Könige" ("dat"), "You had …" / "Du hattest …" ("acc") */
+export function handPhrase(cat: number, ranks: readonly number[], kase: "dat" | "acc"): string {
+  const list = (k: Key) => t(k).split(",");
+  const a = ranks[0] ?? 0, b = ranks[1] ?? 0;
+  const names = ["high", "pair", "twoPair", "trips", "straight", "flush", "fullHouse", "quads", "straightFlush"] as const;
+  const pre = kase === "dat" ? "hd" : "ha";
+  const key = (cat === 8 && a === 12 ? "royal" : names[cat] ?? "high");
+  return t(`${pre}.${key}` as Key, {
+    r: list("ranks")[a] ?? "", rs: list("ranksP")[a] ?? "", rs2: list("ranksP")[b] ?? "", rsD: list("ranksPD")[a] ?? "",
+    rA: list("ranksA")[a] ?? "", rD: list("ranksD")[a] ?? "", rTo: list("ranksTo")[a] ?? "",
+  });
 }

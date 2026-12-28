@@ -4,7 +4,7 @@
  * into a third-person template. Pure: no DOM, so the wording is unit-tested in EN and DE.
  */
 import { type Verdict, evaluate } from "@lockcroak/sim";
-import { handName, t, tk, type Key } from "../i18n";
+import { handPhrase, t, tk, type Key } from "../i18n";
 
 export type NameOf = (mxid: string) => string;
 type Form = "you" | "youAcc";
@@ -64,7 +64,7 @@ export function verdictLine(v: Verdict, me: string, name: NameOf): string {
   const w = winners[0]!;
   if (v.endedBy === "showdown" && v.shown[w] && v.board.length === 5) {
     const hv = evaluate([...v.shown[w]!, ...v.board]);
-    const hand = handName(hv.cat, hv.ranks);
+    const hand = handPhrase(hv.cat, hv.ranks, "dat");
     if (winners.length > 1 && main.winners.length > 1) return t("splitWith", { who: nameList(winners, me, name, "youAcc"), n: total, hand });
     return w === me ? t("winsWithMe", { n: total, hand }) : t("winsWith", { who: name(w), n: total, hand });
   }

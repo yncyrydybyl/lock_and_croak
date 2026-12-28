@@ -10,7 +10,7 @@ import {
   unlocks, xpForLevel, levelOf,
 } from "@lockcroak/sim";
 import { audio } from "../audio/engine";
-import { getLang, handName, onLang, setLang, t, tk, type Key } from "../i18n";
+import { getLang, handName, handPhrase, onLang, setLang, t, tk, type Key } from "../i18n";
 import { glassJar, type Jar } from "../jar";
 import { POWER, FROG, powerSendCap } from "../net/capabilities";
 import { reportMedal, reportProgress } from "../net/marcade";
@@ -401,7 +401,7 @@ export class App {
     if (mine && v.board.length === 5) {
       if (won) return "";
       const hv = evaluate([...mine, ...v.board]);
-      return t("youHad", { hand: handName(hv.cat, hv.ranks) });
+      return t("youHad", { hand: handPhrase(hv.cat, hv.ranks, "acc") });
     }
     return won ? "" : t("youFolded");
   }

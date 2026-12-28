@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Verdict } from "@lockcroak/sim";
-import { setLang } from "../src/i18n";
+import { handPhrase, setLang } from "../src/i18n";
 import { nameList, verdictLine, waitingLine } from "../src/ui/words";
 
 const NAMES: Record<string, string> = { "@me": "Me-name", "@pip": "Pip", "@bo": "Bo" };
@@ -67,5 +67,42 @@ describe("sentences that name frogs, when the frog is you", () => {
     setLang("en");
     expect(nameList(["@me", "@pip", "@bo"], ME, name)).toBe("Pip, Bo and you");
     expect(nameList(["@pip"], ME, name)).toBe("Pip");
+  });
+});
+
+describe("hand names inside a sentence", () => {
+  const K = 11, Q = 10, A = 12, FOUR = 2, NINE = 7, FIVE = 3;
+  it("English: lowercase with an article, the way people say it", () => {
+    setLang("en");
+    expect(handPhrase(1, [K, 9, 8, 7], "acc")).toBe("a pair of kings");
+    expect(handPhrase(2, [NINE, FIVE, 1], "dat")).toBe("two pairs, nines and fives");
+    expect(handPhrase(4, [Q], "dat")).toBe("a straight to the queen");
+    expect(handPhrase(0, [A, 9, 8, 7, 6], "acc")).toBe("only the highest card, an ace");
+    expect(handPhrase(0, [K, 9, 8, 7, 6], "dat")).toBe("the highest card, a king");
+    expect(handPhrase(8, [A], "dat")).toBe("a royal flush");
+  });
+  it("German: the right article and case after mit (dative) and hattest (accusative)", () => {
+    setLang("de");
+    expect(handPhrase(1, [FOUR, 9, 8, 7], "dat")).toBe("einem Paar Vieren");
+    expect(handPhrase(1, [K, 9, 8, 7], "dat")).toBe("einem Paar Königen");
+    expect(handPhrase(1, [9, 8, 7, 6], "acc")).toBe("ein Paar Buben");
+    expect(handPhrase(2, [Q, 1, 0], "dat")).toBe("zwei Paaren, Damen und Dreien");
+    expect(handPhrase(2, [Q, 1, 0], "acc")).toBe("zwei Paare, Damen und Dreien");
+    expect(handPhrase(0, [K, 9, 8, 7, 6], "acc")).toBe("nur die höchste Karte, einen König");
+    expect(handPhrase(0, [Q, 9, 8, 7, 6], "dat")).toBe("der höchsten Karte, einer Dame");
+    expect(handPhrase(3, [A, 1, 0], "dat")).toBe("drei Assen");
+    expect(handPhrase(4, [K], "acc")).toBe("eine Straße bis zum König");
+    setLang("en");
+  });
+  it("the result line reads as one sentence", () => {
+    const win = base({
+      endedBy: "showdown", board: [0, 13, 27, 40, 50], shown: { "@pip": [5, 18], "@me": [6, 19] },
+      payout: { returned: {}, won: {}, pots: [{ amount: 120, winners: ["@pip"] }] } as unknown as Verdict["payout"],
+    });
+    setLang("en");
+    expect(verdictLine(win, ME, name)).toMatch(/^Pip wins 120 with (a|an|two|three|four|the) [a-z]/);
+    setLang("de");
+    expect(verdictLine(win, ME, name)).toMatch(/^Pip gewinnt 120 mit (einem|einer|zwei|drei|vier|der) /);
+    setLang("en");
   });
 });
