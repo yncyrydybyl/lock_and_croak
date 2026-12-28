@@ -234,7 +234,7 @@ export const LOCAL_CHANNEL = "lockcroak";
 export const LOCAL_LOG_MAX = 1500;
 
 type Named = RoomEvent & { sender_name?: string };
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
 export interface LocalOptions {
   storage?: StorageLike;
@@ -244,9 +244,14 @@ export interface LocalOptions {
 }
 
 /**
- * Local multi-tab room: `?mode=local&name=A` / `&name=B` / `&name=C`. A shared localStorage log
- * (last 1500 events) plus a BroadcastChannel. Every tab stamps its own events like a homeserver
- * would; ids are unique, so (ts, id) gives every tab the same order.
+ * Local multi-tab room: `?mode=local&name=A` / `&name=B` / `&name=C`. localStorage logs plus a
+ * BroadcastChannel. Every tab stamps its own events like a homeserver would; ids are unique, so
+ * (ts, id) gives every tab the same order.
+ *
+ * Each open tab writes only its own log (`lockcroak.local.log.<tab>`, last 1500 events) and the
+ * room's history is the merge of all of them. One shared log written by every tab lost events:
+ * two tabs that read, append and write it at the same moment overwrite each other, and a tab that
+ * reloads then misses its own key or shake.
  */
 export class LocalRoom implements Room {
   readonly mode = "local" as const;
@@ -262,6 +267,9 @@ export class LocalRoom implements Room {
   private store: StorageLike;
   private now: () => number;
   private lastTs = 0;
+  /** this tab's own log key and events (only this tab writes them, so no write is ever lost) */
+  private readonly logKey = `${LOCAL_LOG}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  private mine: Named[] = [];
 
   constructor(q: URLSearchParams, o: LocalOptions = {}) {
     this.store = o.storage ?? localStorage;
@@ -292,8 +300,38 @@ export class LocalRoom implements Room {
     } catch { /* single tab */ }
   }
 
+  /** every tab's log merged, oldest first (the last LOCAL_LOG_MAX events) */
   log(): RoomEvent[] {
-    try { return JSON.parse(this.store.getItem(LOCAL_LOG) ?? "[]") as RoomEvent[]; } catch { return []; }
+    const all: RoomEvent[] = [];
+    const seen = new Set<string>();
+    for (const k of this.logKeys()) {
+      let l: unknown;
+      try { l = JSON.parse(this.store.getItem(k) ?? "[]"); } catch { continue; }
+      if (!Array.isArray(l)) continue;
+      for (const e of l as RoomEvent[]) if (e && typeof e.event_id === "string" && !seen.has(e.event_id)) { seen.add(e.event_id); all.push(e); }
+    }
+    all.sort((a, b) => a.ts - b.ts || (a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0));
+    return all.slice(-LOCAL_LOG_MAX);
+  }
+  private logKeys(): string[] {
+    const ks: string[] = [];
+    for (let i = 0; i < this.store.length; i++) {
+      const k = this.store.key(i);
+      if (k && (k === LOCAL_LOG || k.startsWith(`${LOCAL_LOG}.`))) ks.push(k);
+    }
+    return ks;
+  }
+  /** drop other tabs' logs that hold nothing newer than the merged window (closed or reloaded tabs) */
+  private prune() {
+    const keys = this.logKeys().filter((k) => k !== this.logKey);
+    if (keys.length < 8) return;
+    const l = this.log();
+    const cut = l.length >= LOCAL_LOG_MAX ? l[0]!.ts : -Infinity;
+    for (const k of keys) {
+      let newest = -Infinity;
+      try { for (const e of JSON.parse(this.store.getItem(k) ?? "[]") as RoomEvent[]) newest = Math.max(newest, e.ts); } catch { /* broken: drop */ }
+      if (newest < cut || newest === -Infinity) this.store.removeItem(k);
+    }
   }
   private stamp(): number {
     // strictly rising per tab, so own events keep their send order
@@ -303,9 +341,10 @@ export class LocalRoom implements Room {
   }
   private append(e: Named) {
     e.sender_name = this.myName;
-    const l = this.log();
-    l.push(e);
-    try { this.store.setItem(LOCAL_LOG, JSON.stringify(l.slice(-LOCAL_LOG_MAX))); } catch { /* full: the channel still delivers */ }
+    this.mine.push(e);
+    if (this.mine.length > LOCAL_LOG_MAX) this.mine = this.mine.slice(-LOCAL_LOG_MAX);
+    try { this.store.setItem(this.logKey, JSON.stringify(this.mine)); } catch { /* full: the channel still delivers */ }
+    if (this.mine.length % 100 === 1) { try { this.prune(); } catch { /* best effort */ } }
     this.ch?.postMessage(e);
     // own echo, like a Matrix client delivers the remote echo
     queueMicrotask(() => this.subs.forEach((f) => f(e)));

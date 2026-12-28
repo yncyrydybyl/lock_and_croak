@@ -157,12 +157,43 @@ describe("LocalRoom (two tabs: &name=A / &name=B)", () => {
     void clock;
   });
 
-  it("caps the shared log at 1500 events", async () => {
+  it("caps each tab's log and the merged history at 1500 events", async () => {
     const ls = new MemStorage();
     const a = new LocalRoom(new URLSearchParams("mode=local&name=A"), { storage: ls, channel: `cap-${Math.random()}` });
     for (let i = 0; i < LOCAL_LOG_MAX + 20; i++) await a.send(EV.hello, { v: 1 });
-    expect(JSON.parse(ls.getItem(LOCAL_LOG)!).length).toBe(LOCAL_LOG_MAX);
+    const key = [...Array(ls.length).keys()].map((i) => ls.key(i)!).find((k) => k.startsWith(`${LOCAL_LOG}.`))!;
+    expect(JSON.parse(ls.getItem(key)!).length).toBe(LOCAL_LOG_MAX);
+    expect(a.log().length).toBe(LOCAL_LOG_MAX);
     a.close();
+  });
+
+  it("no tab ever rewrites another tab's events, so a reloaded tab finds its own key and shake", async () => {
+    // the old shared log was read-modify-write by every tab: two tabs writing at the same moment
+    // dropped one tab's event. Now each tab owns one log and the history is their merge.
+    const ls = new MemStorage();
+    const ch = `own-${Math.random()}`;
+    let clock = 1_000;
+    const now = () => clock;
+    const a = new LocalRoom(new URLSearchParams("mode=local&name=A"), { storage: ls, channel: ch, now });
+    const b = new LocalRoom(new URLSearchParams("mode=local&name=B"), { storage: ls, channel: ch, now });
+    const sent: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      clock += 10;
+      const keysBefore = new Map([...Array(ls.length).keys()].map((j) => [ls.key(j)!, ls.getItem(ls.key(j)!)]));
+      const r = await (i % 2 ? b : a).send(EV.hello, { v: 1, i });
+      sent.push(r.event_id);
+      // exactly one storage entry changed: the sender's own log
+      const changed = [...Array(ls.length).keys()].map((j) => ls.key(j)!).filter((k) => keysBefore.get(k) !== ls.getItem(k));
+      expect(changed.length).toBe(1);
+    }
+    a.close();
+    // A reloads: a new tab sees every event, in send order
+    const a2 = new LocalRoom(new URLSearchParams("mode=local&name=A"), { storage: ls, channel: ch, now });
+    expect(a2.log().map((e) => e.event_id)).toEqual(sent);
+    // a log left behind by the old shared-log version is still read
+    ls.setItem(LOCAL_LOG, JSON.stringify([{ type: EV.hello, sender: "@old:local", content: {}, event_id: "$old", ts: 1 }]));
+    expect(a2.log()[0]!.event_id).toBe("$old");
+    a2.close(); b.close();
   });
 
   it("two local tabs play a full hand to the audit with the real Store and Proto", async () => {
