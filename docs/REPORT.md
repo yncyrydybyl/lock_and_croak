@@ -84,6 +84,28 @@ loaded with `pixi.js/unsafe-eval`), `connect-src 'self'`, `default-src 'none'`, 
 `index.html` (`apps/widget/vite.config.ts`) still lists `'wasm-unsafe-eval'` and `connect-src data: blob:`;
 browsers enforce both policies, so the header wins. Nothing was deployed: `deploy.sh` needs a human `oc login`.
 
+## Multiplayer test fixes (2026-12-29)
+
+A two-homeserver test (Element Web on blackpony.club, next.marcade.app on marcade.app, 3-4 players,
+plain and encrypted rooms) passed every scenario; these game-side findings are fixed, each with a
+regression test in `apps/widget/test/multiplayer-fixes.test.ts`:
+
+- **Bare widget URL (no query template):** inside a frame the game no longer silently drops to the
+  offline room. It talks the widget API anyway (matrix-widget-api adopts the host's widget id) and
+  learns user and room id from its own `hello`; if the host is silent for 5 s it plays offline with a
+  visible warning on the home screen. The Player's `matrix_user_id` / `matrix_display_name` names are read too.
+- **Stale timeout claims:** before posting a claim a client re-reads the latest chain events from
+  the host; if the frog already acted (the host had dropped that last live event) there is no claim.
+  If the host refuses the read, it sends a hello and claims only on the next round. Claim rules and
+  validation in `packages/sim` are unchanged.
+- **Host-order-independent state:** newest event per (type, state_key) by `origin_server_ts`, in the
+  room read and in the store (power levels arriving newest first no longer leave the oldest).
+- **Room version 12:** creators (sender of `m.room.create` + `additional_creators`) have top power;
+  new read-only capability `receive.state_event:m.room.create#`. "Let everyone save" shows for whoever
+  may change power levels while members cannot save frogs as state.
+- Not game-side / not changed: the store catalog's `add_widget_url` (fixed separately), the Player's
+  rust-sdk WASM loading message. The new capability means hosts ask for consent once more.
+
 ## Open issues
 
 Both major findings from the QA pass are **fixed** in the pinned commit:
