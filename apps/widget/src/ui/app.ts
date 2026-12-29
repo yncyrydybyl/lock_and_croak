@@ -14,7 +14,7 @@ import { getLang, handName, handPhrase, onLang, setLang, t, tk, type Key } from 
 import { glassJar, type Jar } from "../jar";
 import { POWER, FROG, powerSendCap } from "../net/capabilities";
 import { reportMedal, reportProgress } from "../net/marcade";
-import { canSendState, openStateFor, userLevel, stateLevel } from "../net/power";
+import { canOpenState, openStateFor } from "../net/power";
 import type { Room } from "../net/room";
 import { loadPractice, PracticeGame, recordResult, savePractice, type PondResult } from "../practice";
 import type { Proto } from "../proto";
@@ -215,6 +215,7 @@ export class App {
     const p = loadPractice();
     this.ui.innerHTML = `<div class="home">
       <header class="top"><span class="grow"></span>${this.iconBtns()}</header>
+      ${this.d.room.warning ? `<p class="note warn" role="alert">⚠️ ${esc(t(this.d.room.warning as Key))}</p>` : ""}
       <div class="brand">
         <div class="brand-pic">${frogSvg(f.look.color, 84)}<span class="brand-lock">${lockSvg(frogHex(f.look.color), 40)}</span></div>
         <h1>${t("title")}</h1>
@@ -738,7 +739,7 @@ export class App {
     const gal = S.cache.gallery.map((b) => `<li><span class="mask">🎭</span><div><b>${t("galleryItem", { who: esc(S.name(b.bluffer)), victim: esc(S.name(b.victim)), n: b.pot })}</b><br>
       ${b.bluffCards.map((c) => cardHtml(c, this.four)).join("")} <span class="muted">vs</span> ${b.victimCards.map((c) => cardHtml(c, this.four)).join("")} · ${b.board.map((c) => cardHtml(c, this.four)).join("")}</div></li>`).join("");
     const pl = S.power;
-    const canOpen = this.d.room.mode === "matrix" && pl && canSendState(pl, S.me, FROG) === false && userLevel(pl, S.me) >= stateLevel(pl, POWER);
+    const canOpen = this.d.room.mode === "matrix" && canOpenState(pl, S.me, FROG, S.creators);
     this.sheet(`<h2>${t("board")}</h2>
       <h3>${t("boardFrogs")}</h3>${rows ? `<ul class="frogs">${rows}</ul>` : `<p class="muted">${t("boardEmpty")}</p>`}
       <h3>${t("gallery")}</h3>${gal ? `<ul class="gallery">${gal}</ul>` : `<p class="muted">${t("galleryEmpty")}</p>`}

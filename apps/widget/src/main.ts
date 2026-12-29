@@ -11,7 +11,7 @@ import type { Evil } from "@lockcroak/sim";
 import { makeClock } from "./clock";
 import { initLang, onClientLanguage, t } from "./i18n";
 import { cardsJar } from "./jar";
-import { connectRoom } from "./net/room";
+import { connectRoom, resolveRoom } from "./net/room";
 import { Proto } from "./proto";
 import { Store } from "./state";
 
@@ -19,8 +19,8 @@ const q = new URLSearchParams(location.search);
 const DEV = import.meta.env.DEV;
 initLang(q);
 const now = makeClock(q, DEV);
-const room = connectRoom(q, now);
-room.onLanguage?.((l) => onClientLanguage(l));
+const framed = connectRoom(q, now);
+framed.onLanguage?.((l) => onClientLanguage(l));
 
 /** dev builds only: `?dev=evil-shuffle` (also evil-sk, evil-seed, evil-share, evil-key) */
 function evilFlag(): Evil {
@@ -31,6 +31,9 @@ function evilFlag(): Evil {
 
 async function boot() {
   await Promise.race([document.fonts.load("32px Fredoka"), new Promise((r) => setTimeout(r, 1500))]).catch(() => undefined);
+  // a framed widget whose URL lost its settings: connect anyway if the host speaks the widget API,
+  // else play offline with a visible warning (never silently)
+  const room = await resolveRoom(framed, q, now);
   const jar = cardsJar();
   const store = new Store(room, { jar, now });
   const proto = new Proto(store, jar, { evil: evilFlag() });

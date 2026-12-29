@@ -17,6 +17,7 @@ iframe load. `test/room.test.ts` checks that every requested capability is liste
 | `org.matrix.msc2762.receive.state_event:io.lock_and_croak.frog` | everybody's frog profile (pond board, names, colours) |
 | `org.matrix.msc2762.receive.state_event:m.room.member` | display names, and new members (they get a digest) |
 | `org.matrix.msc2762.receive.state_event:m.room.power_levels#` | read only (state key `""`): may I save my frog as state, or does it go to the timeline (no 403 every session) |
+| `org.matrix.msc2762.receive.state_event:m.room.create#` | read only (state key `""`): in room version 12 and later the room's creators (sender of `m.room.create` plus `additional_creators`) hold the top power and are not listed in `power_levels.users`; without this the creator would count as `users_default` |
 | `org.matrix.msc2762.send.event:io.lock_and_croak.frog` / `org.matrix.msc2762.receive.event:io.lock_and_croak.frog` | timeline fallback for the frog profile where members may not send state |
 | `org.matrix.msc2762.send.event:io.lock_and_croak.seat` / `org.matrix.msc2762.receive.event:io.lock_and_croak.seat` | sit on a lily pad, leave, sit out, I'm back, daily refill |
 | `org.matrix.msc2762.send.event:io.lock_and_croak.hand` / `org.matrix.msc2762.receive.event:io.lock_and_croak.hand` | "Next hand": the hand start with button, deal order and stacks |
@@ -39,7 +40,17 @@ Marcade host actions (not capabilities; other hosts refuse them and the game ign
 Cabinet notification rule: `{ "type": "io.lock_and_croak.hand", "when": "sender != me", "text": "{sender} opened a new hand 🐸" }`;
 `send.state_event` lists `io.lock_and_croak.frog`.
 
-Without a widget id, or with `?mode=local`, the game runs offline (BroadcastChannel `lockcroak` +
+State is read host-order-independently: of several events per (type, state_key) the one with the
+newest `origin_server_ts` wins (next.marcade.app answers state reads with history, newest first).
+
+A bare URL without the query template, inside a frame: the game still talks the widget API
+(matrix-widget-api adopts the widget id from the host's first request) and learns the user and room
+id by reading back its own `hello`. If the host sends nothing within 5 s, or the ids cannot be
+learnt, it plays offline and shows "Not connected to the room: the widget link is missing its
+settings" on the home screen. The Marcade Player's own template names (`matrix_user_id`,
+`matrix_display_name`, `matrix_room_id`, `matrix_widget_id`) are understood too.
+
+Outside a frame, or with `?mode=local`, the game runs offline (BroadcastChannel `lockcroak` +
 localStorage log `lockcroak.local.log`, last 1500 events). Open two or three tabs with
 `?mode=local&name=A`, `&name=B`, `&name=C` to play together. Dev builds only: `&clock=+90s` shifts
 "now" to test timeouts, `&dev=evil-shuffle` (also `evil-sk`, `evil-seed`, `evil-share`, `evil-key`)

@@ -23,8 +23,8 @@ import {
   MAX_MEDALS, type RoomEvent as SimEvent,
 } from "@lockcroak/sim";
 import type { Jar } from "./jar";
-import { FROG, MEMBER, POWER } from "./net/capabilities";
-import { canSendState, type PowerLevels } from "./net/power";
+import { CREATE, FROG, MEMBER, POWER } from "./net/capabilities";
+import { canSendState, privilegedCreators, type PowerLevels } from "./net/power";
 import type { Room, RoomEvent } from "./net/room";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -70,6 +70,10 @@ export class Store {
   /** my frog profile (per room) */
   frog: Frog;
   power: PowerLevels | null = null;
+  /** origin_server_ts of `power`: hosts deliver state in any order, the newest wins */
+  private powerTs = -Infinity;
+  /** room version 12+: sender of m.room.create and additional_creators (top power, not in power_levels) */
+  creators: Set<string> = new Set();
   loaded = false;
   /** verdicts that came in while this session watched (for animations), newest last */
   fresh: Verdict[] = [];
@@ -150,7 +154,7 @@ export class Store {
     const ok = await this.room.ready;
     const safe = <T>(p: Promise<T[]>) => p.catch(() => [] as T[]);
     if (ok) {
-      const reads: Promise<RoomEvent[]>[] = [safe(this.room.readState(FROG)), safe(this.room.readState(POWER, "")), safe(this.room.readTimeline(EV.frog, 100)), safe(this.room.readTimeline(EV.digest, 5))];
+      const reads: Promise<RoomEvent[]>[] = [safe(this.room.readState(FROG)), safe(this.room.readState(POWER, "")), safe(this.room.readState(CREATE, "")), safe(this.room.readTimeline(EV.frog, 100)), safe(this.room.readTimeline(EV.digest, 5))];
       for (const t of CHAIN_TYPES) reads.push(safe(this.room.readTimeline(t, 400)));
       const all = (await Promise.all(reads)).flat();
       // digests first (they bring a base), then the raw events
@@ -223,7 +227,11 @@ export class Store {
         return;
       }
       case POWER:
-        if ((e.state_key ?? "") === "") this.power = e.content;
+        // newest by origin_server_ts, whatever order the host sends them in
+        if (e.state_key === "" && e.ts >= this.powerTs) { this.power = e.content; this.powerTs = e.ts; }
+        return;
+      case CREATE:
+        if (e.state_key === "") this.creators = privilegedCreators({ sender: e.sender, content: e.content });
         return;
       case MEMBER:
         if (!quiet && this.loaded && e.state_key && e.state_key !== this.me && e.content.membership === "join") this.scheduleDigest();
@@ -252,6 +260,21 @@ export class Store {
     const h = this.table.hand;
     if (!h) return false;
     return this.cache.events.some((e) => (e.content as Record<string, unknown>).hand === h.id && this.orphan(e));
+  }
+
+  /**
+   * Re-read the latest chain events from the host before acting on a timeout: a client whose host
+   * dropped a live event (it happened in next.marcade.app) would otherwise claim against a frog
+   * that already answered. Only adds events, through the same validation and order-independent
+   * fold as live ones. false: the host refused the read (nothing learnt).
+   */
+  async catchUp(limit = 30): Promise<boolean> {
+    if (this.room.mode === "memory") return true;
+    let ok = true;
+    const reads = await Promise.all(CHAIN_TYPES.map((t) => this.room.readTimeline(t, limit).catch(() => { ok = false; return [] as RoomEvent[]; })));
+    for (const e of reads.flat()) this.ingest(e, true);
+    if (this.pendingEvents.length) this.refold(false);
+    return ok;
   }
 
   /** after loading: is anything missing that only the other frogs can tell us? */
@@ -349,7 +372,7 @@ export class Store {
   async publishFrog() {
     const name = this.room.myName && !isMxid(this.room.myName) ? this.room.myName.slice(0, 24) : undefined;
     const content: Frog = { ...this.frog, ...(name ? { name } : {}) };
-    const can = canSendState(this.power, this.me, FROG);
+    const can = canSendState(this.power, this.me, FROG, this.creators);
     if (can !== false && !this.stateBlocked) {
       try { await this.room.sendState(FROG, this.me, content); return; } catch { this.stateBlocked = true; }
     }

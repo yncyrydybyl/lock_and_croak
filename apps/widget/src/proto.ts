@@ -11,6 +11,8 @@
  * - Claims: when the wait's deadline (server time) is over, post a claim after a random 0-5 s
  *   jitter, once per wait; again after 10 s if the table did not move (my clock may be early).
  *   Not while my own view has a hole (a `prev` I never saw): first a hello, then up to 12 s for the digest.
+ *   Right before posting, the latest chain events are read back from the host: a dropped last event
+ *   leaves no hole to see, and the frog I would claim against may already have answered.
  */
 import {
   type Action, type Card, type Evil, type FrogClient, type Table, type Wait,
@@ -42,6 +44,8 @@ export class Proto {
   private sent = new Map<string, number>();
   private claimTimer: unknown = null;
   private claimKey = "";
+  /** claim keys whose catch-up read the host refused once */
+  private readFailed = new Set<string>();
   private claimedAt = new Map<string, number>();
   /** when a gap in a hand made me ask for a digest (once per hand: a gap nobody fills is no reason to wait forever) */
   private gapAsked = new Map<string, number>();
@@ -217,13 +221,36 @@ export class Proto {
     this.claimKey = key;
     this.claimTimer = this.timers.set(() => {
       this.claimTimer = null;
-      const t2 = this.t;
-      if (!t2.hand || `${t2.hand.id}|${t2.hand.lastId}|${wait(t2)?.step}` !== key) return;
-      const e = claimEvent(t2, this.me, this.store.now());
-      if (!e) return;
-      this.claimedAt.set(key, this.store.now());
-      void this.store.post(e.type, e.content);
+      void this.claim(key);
     }, Math.floor(this.rand() * 5000));
+  }
+
+  /**
+   * Post the claim for `key`, but only after re-reading the room's latest chain events: my host may
+   * have dropped the event that ended this wait (the last one of the chain, so no later event shows
+   * the hole). If the table moved, or the read opened a hole, there is nothing to claim (yet).
+   */
+  private async claim(key: string) {
+    const still = () => { const t2 = this.t; return !!t2.hand && `${t2.hand.id}|${t2.hand.lastId}|${wait(t2)?.step}` === key; };
+    if (this.stopped || !still()) return;
+    // held for 10 s whatever happens next (no second read or claim right behind this one)
+    this.claimedAt.set(key, this.store.now());
+    const ok = await this.store.catchUp();
+    if (this.stopped || !still() || this.store.handGap()) return;
+    if (!ok && !this.readFailed.has(key)) {
+      // the host would not tell: ask the others first, claim on the next round if still stuck
+      this.readFailed.add(key);
+      if (this.readFailed.size > 20) this.readFailed.delete(this.readFailed.values().next().value as string);
+      this.store.hello();
+      return;
+    }
+    const t2 = this.t;
+    const w = wait(t2);
+    if (!w || w.who.includes(this.me) || this.store.now() <= w.deadline) return;
+    const e = claimEvent(t2, this.me, this.store.now());
+    if (!e) return;
+    this.claimedAt.set(key, this.store.now());
+    void this.store.post(e.type, e.content);
   }
 
   private cancelClaim() {

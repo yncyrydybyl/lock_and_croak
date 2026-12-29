@@ -246,6 +246,7 @@ const en = {
   // errors / misc
   sendFailed: "That did not reach the room. Trying again…",
   startFailed: "Could not start: {e}",
+  noWidgetSettings: "Not connected to the room: the widget link is missing its settings. You are playing offline on this device. Ask whoever added the game to add it again from the Marcade store.",
   medal: "Medal: {name}",
   levelUp: "Level {n}! Something new to wear.",
   openState: "Let everyone save their frog in this room",
@@ -536,6 +537,7 @@ const de: Dict = {
 
   sendFailed: "Das ist nicht im Raum angekommen. Ich versuche es nochmal…",
   startFailed: "Start fehlgeschlagen: {e}",
+  noWidgetSettings: "Nicht mit dem Raum verbunden: dem Widget-Link fehlen seine Einstellungen. Du spielst offline auf diesem Gerät. Bitte die Person, die das Spiel hinzugefügt hat, es neu aus dem Marcade-Store hinzuzufügen.",
   medal: "Medaille: {name}",
   levelUp: "Stufe {n}! Es gibt was Neues zum Anziehen.",
   openState: "Alle dürfen ihren Frosch in diesem Raum speichern",

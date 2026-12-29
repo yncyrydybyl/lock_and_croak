@@ -10,6 +10,8 @@ import { EV } from "@lockcroak/sim";
 export const FROG = EV.frog;
 export const POWER = "m.room.power_levels";
 export const MEMBER = "m.room.member";
+/** read only: in room version 12 the creators hold the top power, outside power_levels.users */
+export const CREATE = "m.room.create";
 /** Element's room widget layout (containers top/right/center; "center" = maximised). */
 export const LAYOUT = "io.element.widgets.layout";
 
@@ -34,7 +36,7 @@ export const receiveEvent = (type: string) => `org.matrix.msc2762.receive.event:
 export function startCapabilities(clientId: string): string[] {
   const caps = [REQUIRES_CLIENT];
   if (layoutCapable(clientId)) caps.push(sendState(LAYOUT, ""), receiveState(LAYOUT, ""));
-  caps.push(sendState(FROG), receiveState(FROG), receiveState(MEMBER), receiveState(POWER, ""));
+  caps.push(sendState(FROG), receiveState(FROG), receiveState(MEMBER), receiveState(POWER, ""), receiveState(CREATE, ""));
   for (const t of TIMELINE_TYPES) caps.push(sendEvent(t), receiveEvent(t));
   return caps;
 }

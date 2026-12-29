@@ -14,6 +14,7 @@
  * Capability list: net/capabilities.ts (one source, tested against CAPABILITIES.md).
  */
 import { WidgetApi, WidgetApiToWidgetAction, type IWidgetApiRequest, type IRoomEvent } from "matrix-widget-api";
+import { EV } from "@lockcroak/sim";
 import { clientIdOf, MEMBER, startCapabilities } from "./capabilities";
 import { t } from "../i18n";
 
@@ -50,6 +51,8 @@ export interface Room {
   /** Matrix only: a Marcade host action (io.marcade.medal / io.marcade.progress) */
   marcade?: (action: string, data: object) => Promise<unknown>;
   close?: () => void;
+  /** i18n key of a problem the player must see (e.g. "noWidgetSettings": offline although framed) */
+  warning?: string;
 }
 
 export const toEv = (e: IRoomEvent | Record<string, unknown>): RoomEvent | null => {
@@ -65,6 +68,23 @@ export const toEv = (e: IRoomEvent | Record<string, unknown>): RoomEvent | null 
     state_key: typeof o.state_key === "string" ? o.state_key : undefined,
   };
 };
+
+/**
+ * Keeps only the newest event per (type, state_key) by origin_server_ts. Hosts answer read_events
+ * for state in different orders: Element sends the current state, next.marcade.app (rust-sdk)
+ * returns history from /messages newest first, old m.room.power_levels included. Taking "the last
+ * one read" then picked the oldest. Same ts: the later one in the list wins (a stable choice).
+ */
+export function latestState(events: RoomEvent[]): RoomEvent[] {
+  const m = new Map<string, RoomEvent>();
+  for (const e of events) {
+    if (e.state_key === undefined) continue;
+    const k = `${e.type}\u0000${e.state_key}`;
+    const cur = m.get(k);
+    if (!cur || e.ts >= cur.ts) m.set(k, e);
+  }
+  return [...m.values()];
+}
 
 // ---------------------------------------------------------------- sending with 429 backoff
 
@@ -109,16 +129,31 @@ export class SendQueue {
 export type WidgetApiLike = Pick<WidgetApi,
   "requestCapability" | "requestCapabilities" | "updateRequestedCapabilities" | "hasCapability" | "on" | "once" | "start"
   | "sendContentLoaded" | "readStateEvents" | "readRoomEvents" | "sendStateEvent" | "sendRoomEvent"> & {
-  transport: { send(action: string, data: Record<string, unknown>): Promise<unknown>; reply(req: IWidgetApiRequest, data: Record<string, unknown>): void; timeoutSeconds: number };
+  transport: {
+    send(action: string, data: Record<string, unknown>): Promise<unknown>;
+    reply(req: IWidgetApiRequest, data: Record<string, unknown>): void;
+    timeoutSeconds: number;
+    /** the widget id; without one in the URL matrix-widget-api adopts the first request's */
+    readonly widgetId?: string | null;
+    stop?(): void;
+  };
 };
+
+/** the URL template variables the widget needs from the host (CAPABILITIES.md) */
+export type Setting = "widgetId" | "userId" | "roomId";
 
 export class MatrixRoom implements Room {
   readonly mode = "matrix" as const;
-  readonly me: string;
-  readonly widgetId: string;
   readonly clientId: string;
-  readonly roomId: string;
   readonly requested: string[];
+  /** settings the widget URL did not carry (a bare URL without the query template) */
+  readonly missing: Setting[];
+  private _me: string;
+  private _roomId: string;
+  private _widgetId: string;
+  /** resolves true on the first request from the host (it speaks the widget API) */
+  private heard: Promise<boolean>;
+  private hear: (ok: boolean) => void = () => undefined;
   myName: string;
   ready: Promise<boolean>;
   names = new Map<string, string>();
@@ -130,14 +165,22 @@ export class MatrixRoom implements Room {
 
   /** Must run synchronously at module load: Element sends its capabilities request once, on iframe load. */
   constructor(private api: WidgetApiLike, q: URLSearchParams) {
-    this.me = q.get("userId") ?? "";
-    this.myName = q.get("displayName") ?? this.me;
-    this.widgetId = q.get("widgetId") ?? q.get("matrix_widget_id") ?? "";
+    // the Marcade Player's own template uses the matrix_* names
+    this._me = q.get("userId") ?? q.get("matrix_user_id") ?? "";
+    this.myName = q.get("displayName") ?? q.get("matrix_display_name") ?? this._me;
+    this._widgetId = q.get("widgetId") ?? q.get("matrix_widget_id") ?? "";
     this.clientId = clientIdOf(q);
-    this.roomId = q.get("roomId") ?? q.get("matrix_room_id") ?? "";
+    this._roomId = q.get("roomId") ?? q.get("matrix_room_id") ?? "";
+    this.missing = [];
+    if (!this._widgetId) this.missing.push("widgetId");
+    if (!this._me) this.missing.push("userId");
+    if (!this._roomId) this.missing.push("roomId");
+    this.heard = new Promise((r) => { this.hear = r; });
     this.requested = startCapabilities(this.clientId);
     for (const c of this.requested) api.requestCapability(c);
-    const ack = (ev: CustomEvent<IWidgetApiRequest>) => { ev.preventDefault(); api.transport.reply(ev.detail, {}); };
+    const ack = (ev: CustomEvent<IWidgetApiRequest>) => { this.hear(true); ev.preventDefault(); api.transport.reply(ev.detail, {}); };
+    // the host's first request (capabilities) proves it speaks the widget API; WidgetApi answers it
+    api.on(`action:${WidgetApiToWidgetAction.Capabilities}`, () => this.hear(true));
     api.on(`action:${WidgetApiToWidgetAction.SendEvent}`, (ev: CustomEvent<IWidgetApiRequest>) => {
       ack(ev);
       const e = toEv(ev.detail.data as unknown as Record<string, unknown>);
@@ -157,13 +200,55 @@ export class MatrixRoom implements Room {
     });
     api.transport.timeoutSeconds = 30;
     api.start();
-    api.sendContentLoaded().catch(() => undefined);
+    // without a widget id nothing can be sent before the host's first request names one
+    if (this._widgetId) api.sendContentLoaded().catch(() => undefined);
+    else void this.heard.then((ok) => { if (ok) api.sendContentLoaded().catch(() => undefined); });
     this.ready = new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), 60_000);
-      api.once("ready", () => { clearTimeout(timer); resolve(true); });
+      api.once("ready", () => { clearTimeout(timer); this.hear(true); resolve(true); });
     });
     void this.ready.then((ok) => { if (ok) void this.loadNames(); });
   }
+
+  get me() { return this._me; }
+  get roomId() { return this._roomId; }
+  get widgetId() { return this._widgetId || this.api.transport.widgetId || ""; }
+
+  /** did the host send a request within `ms`? (false: nobody speaks the widget API up there) */
+  probe(ms: number): Promise<boolean> {
+    return Promise.race([this.heard, sleep(ms).then(() => false)]);
+  }
+
+  /**
+   * Learn the user and room id the URL did not carry: send a hello (a harmless "I just opened the
+   * game") and read it back from the room. The host stamps sender and room_id, so this is the same
+   * trust as every other event the widget reads. false: not learnt, play offline.
+   */
+  async identify(tries = 20, every = 500): Promise<boolean> {
+    if (this._me && this._roomId) return true;
+    if (!(await this.ready)) return false;
+    let id = "";
+    try { id = (await this.api.sendRoomEvent(EV.hello, { v: 1 })).event_id ?? ""; } catch { return false; }
+    if (!id) return false;
+    for (let i = 0; i < tries; i++) {
+      try {
+        const raw = (await this.api.readRoomEvents(EV.hello, 50)) as unknown as Record<string, unknown>[];
+        const mine = raw.find((e) => e.event_id === id);
+        if (mine && typeof mine.sender === "string") {
+          if (!this._me) {
+            this._me = mine.sender;
+            this.myName = this.names.get(this._me) ?? (this.myName || this._me);
+          }
+          if (!this._roomId && typeof mine.room_id === "string") this._roomId = mine.room_id;
+          return !!(this._me && this._roomId);
+        }
+      } catch { /* try again */ }
+      await sleep(every);
+    }
+    return false;
+  }
+
+  close() { try { this.api.transport.stop?.(); } catch { /* gone */ } }
 
   marcade(action: string, data: object): Promise<unknown> {
     return this.api.transport.send(action, data as Record<string, unknown>);
@@ -195,7 +280,7 @@ export class MatrixRoom implements Room {
 
   async readState(type: string, stateKey?: string) {
     const r = await this.api.readStateEvents(type, 200, stateKey);
-    return r.map(toEv).filter((e): e is RoomEvent => !!e);
+    return latestState(r.map(toEv).filter((e): e is RoomEvent => !!e));
   }
   async readTimeline(type: string, limit: number) {
     const r = await this.api.readRoomEvents(type, limit);
@@ -260,6 +345,7 @@ export class LocalRoom implements Room {
   readonly roomId = "local";
   readonly clientId: string;
   myName: string;
+  warning?: string;
   ready = Promise.resolve(true);
   names = new Map<string, string>();
   private ch: BroadcastChannel | null = null;
@@ -399,7 +485,7 @@ export class MemoryRoom implements Room {
     queueMicrotask(() => this.subs.forEach((f) => f(e)));
     return e;
   }
-  async readState(type: string) { return this.events.filter((e) => e.type === type && e.state_key !== undefined); }
+  async readState(type: string) { return latestState(this.events.filter((e) => e.type === type)); }
   async readTimeline(type: string, limit: number) { return this.events.filter((e) => e.type === type && e.state_key === undefined).slice(-limit).reverse(); }
   async sendState(type: string, key: string, content: object) { this.post(this.me, type, content, key); }
   async send(type: string, content: object) { return { event_id: this.post(this.me, type, content).event_id }; }
@@ -411,12 +497,42 @@ const newId = () => `$local-${Date.now().toString(36)}-${(seq++).toString(36)}-$
 
 // ---------------------------------------------------------------- boot
 
-export function connectRoom(q: URLSearchParams, now?: () => number): Room {
+/**
+ * Synchronous on purpose (Element sends its capabilities request on iframe load). Inside a frame
+ * the game always talks the widget API, also when the URL lost its query template: matrix-widget-api
+ * then takes the widget id from the host's first request. That is no weaker than a widget id in the
+ * URL: the id is no secret (it is in the room state), and the transport never checked more than it.
+ * Whether that worked is decided by resolveRoom() before the game starts.
+ */
+export function connectRoom(q: URLSearchParams, now?: () => number, win: Window = window): Room {
   const widgetId = q.get("widgetId") ?? q.get("matrix_widget_id");
-  if (q.get("mode") !== "local" && widgetId && window.parent !== window) {
+  if (q.get("mode") !== "local" && win.parent !== win) {
     let origin: string | null = null;
     try { const p = q.get("parentUrl"); if (p) { const o = new URL(p).origin; origin = o !== "null" ? o : null; } } catch { /* keep null */ }
-    return new MatrixRoom(new WidgetApi(widgetId, origin) as unknown as WidgetApiLike, q);
+    return new MatrixRoom(newWidgetApi(widgetId || null, origin), q);
   }
   return new LocalRoom(q, now ? { now } : {});
+}
+
+/** swapped in tests (jsdom-free) */
+export let newWidgetApi = (widgetId: string | null, origin: string | null): WidgetApiLike =>
+  new WidgetApi(widgetId, origin) as unknown as WidgetApiLike;
+export function _setWidgetApiFactory(f: typeof newWidgetApi) { newWidgetApi = f; }
+
+/** how long a framed widget without its URL settings waits for the host's first request */
+export const PROBE_MS = 5000;
+
+/**
+ * Before the game starts: a framed widget whose URL lacks its settings (a bare widget URL without
+ * the query template) connects anyway when the host answers the widget API and the user and room id
+ * can be learnt; otherwise it plays offline and says so loudly instead of silently.
+ */
+export async function resolveRoom(room: Room, q: URLSearchParams, now?: () => number, probeMs = PROBE_MS): Promise<Room> {
+  if (!(room instanceof MatrixRoom) || room.missing.length === 0) return room;
+  console.warn("[lockcroak] the widget URL is missing", room.missing.join(", "), "- see CAPABILITIES.md for the URL template");
+  if ((await room.probe(probeMs)) && (await room.identify())) return room;
+  room.close();
+  const local = new LocalRoom(q, now ? { now } : {});
+  local.warning = "noWidgetSettings";
+  return local;
 }
